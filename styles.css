@@ -1816,6 +1816,8 @@ button.match:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px
 .panes > .pane { margin-top: .9rem; }
 .pane > .card, .pane > .pitch { margin-top: 0; }
 .pane-hint { margin: 0 0 .55rem; text-align: center; font-size: .78rem; color: var(--faint); }
+.pitch-mode { width: fit-content; margin: -.15rem auto .4rem; }
+.pitch-mode button { flex: none; min-width: 5.2rem; padding-inline: 1rem; }
 .pane.in-start { animation: pane-in-start .22s ease-out; }
 .pane.in-end { animation: pane-in-end .22s ease-out; }
 @keyframes pane-in-start { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }

@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs';
 import { deflateSync, crc32 } from 'node:zlib';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { onField } from '../src/live/model.js';
 // BRIDGE=server: the same run against the Cloudflare server's bridge (tests/server-bridge.mjs).
 const { createBridge, serveBridge } = await import(process.env.BRIDGE === 'server' ? './server-bridge.mjs' : './mock-bridge.mjs');
 
@@ -817,6 +818,37 @@ await step('tapping a player on the pitch substitutes them', async () => {
   expect(!!sub, 'no sub recorded');
   await parent.locator('.pl', { hasText: 'תומר' }).waitFor({ timeout: 8000 });
   expect(await parent.evaluate(() => document.querySelector('.sc-crest img').__mark === 1), 'the crest was drawn afresh on a redraw');
+});
+
+await step('two players swap positions on the pitch, saved at once, with no sheet', async () => {
+  await admin.click('.pane-tabs [data-pane="pitch"]');
+  await admin.click('[data-pitch-mode="pos"]');
+  const was = Object.fromEntries(onField(liveFile()).map((f) => [f.pid, f.pos]));
+  const pair = await admin.locator('#pane-pitch [data-move]').evaluateAll((els) => {
+    const rows = els.map((b) => b.dataset.move);
+    return rows.length >= 2 ? [rows[0], rows[1]] : null;
+  });
+  expect(!!pair, 'the pitch has no players to swap');
+  let [p1, p2] = pair;
+  if (was[p1] === was[p2]) {
+    p2 = Object.keys(was).find((pid) => pid !== p1 && was[pid] && was[pid] !== was[p1]);
+  }
+  expect(was[p1] && was[p2] && was[p1] !== was[p2], 'no two players stand in different positions: ' + JSON.stringify(was));
+  const shapes = () => liveFile().events.filter((e) => e.type === 'shape');
+  const before = shapes().length;
+  await admin.locator(`#pane-pitch [data-move="${p1}"]`).click();
+  expect(await admin.locator(`#pane-pitch [data-move="${p1}"]`).getAttribute('aria-pressed') === 'true', 'the first player is not marked');
+  expect(await admin.locator('.sheet').count() === 0, 'marking a player opened a sheet');
+  await admin.locator(`#pane-pitch [data-move="${p2}"]`).click();
+  let ev;
+  for (let k = 0; k < 80 && !(ev = shapes().length > before ? shapes()[shapes().length - 1] : null); k++) await new Promise((r) => setTimeout(r, 100));
+  expect(ev && ev.formation === '', 'the swap was recorded as a formation change: ' + JSON.stringify(ev));
+  const pos = Object.fromEntries((ev?.moves || []).map((m) => [m.pid, m.pos]));
+  expect(pos[p1] === was[p2] && pos[p2] === was[p1], 'the two did not trade positions: ' + JSON.stringify(ev?.moves));
+  expect(await parent.locator('[data-pitch-mode]').count() === 0, 'a parent can swap positions');
+  // Back to substitutions, so a later tap on a player still opens a sub.
+  await admin.click('[data-pitch-mode="sub"]');
+  expect(await admin.locator('#pane-pitch [data-field]').count() > 0, 'a tap on the pitch no longer substitutes');
 });
 
 await step('a sub entered with the wrong player is corrected from the timeline, as if entered right', async () => {

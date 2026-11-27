@@ -159,9 +159,11 @@ export function timelineHtml(state, { interactive = false, us: usName = '', wall
 // `wave` — the substitutions sheet: a tap marks a player going off (the set
 // of those marked), where he stands — the owner knows the left winger from
 // the touchline before he knows his name or number.
-function pitchHtml(state, slots, { interactive, edit = false, swap = false, selected = null, wave = null }) {
+// `move` — on the pitch itself, during the match: a tap marks a player, a
+// tap on another swaps their positions and records it at once. No sheet.
+function pitchHtml(state, slots, { interactive, edit = false, swap = false, selected = null, wave = null, move = false }) {
   const placed = layout(slots);
-  const tag = interactive || edit || swap || wave ? 'button' : 'div';
+  const tag = interactive || edit || swap || wave || move ? 'button' : 'div';
   return `<div class="pitch${wave ? ' wave' : ''}" dir="ltr">
     <svg class="pitch-lines" viewBox="0 0 100 133" preserveAspectRatio="none" aria-hidden="true">
       <rect x="3" y="3" width="94" height="127" rx="2"/><line x1="3" y1="66.5" x2="97" y2="66.5"/><circle cx="50" cy="66.5" r="11"/>
@@ -177,9 +179,10 @@ function pitchHtml(state, slots, { interactive, edit = false, swap = false, sele
       const p = who(state, s.pid);
       const act = wave ? ` type="button" data-out="${esc(s.pid)}" aria-pressed="${wave.has(s.pid)}" aria-label="${esc(`${p.number ?? ''} ${p.name}, ${posLabel(s.pos)} — יוצא`.trim())}"`
         : swap ? ` type="button" data-swap="${esc(s.pid)}" aria-pressed="${s.pid === selected}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)}`)}"`
+        : move ? ` type="button" data-move="${esc(s.pid)}" aria-pressed="${s.pid === selected}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)} — החלפת עמדה`)}"`
         : edit ? ` type="button" data-slotp="${esc(s.pid)}" data-slot="${esc(s.pos)}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)} — החלפה`)}"`
         : interactive ? ` type="button" data-field="${esc(s.pid)}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)} — חילוף`)}"` : '';
-      return `<${tag} class="pl${isKeeper(s.pos) ? ' gk' : ''}${swap && s.pid === selected ? ' sel' : ''}" ${at}${act}>
+      return `<${tag} class="pl${isKeeper(s.pos) ? ' gk' : ''}${(swap || move) && s.pid === selected ? ' sel' : ''}" ${at}${act}>
         <span class="pl-num num">${p.number ?? '·'}</span><span class="pl-name">${esc(shortName(p.name))}</span></${tag}>`;
     }).join('')}
     ${placed.length ? '' : '<div class="pitch-empty">עוד לא נבחר הרכב</div>'}
@@ -319,6 +322,11 @@ export function mountLive(view, ctx) {
   let alive = true;
   let pressing = false;     // a finger (or button) is down on the screen
   let redrawLater = false;  // a redraw that waited for it to lift
+  // On the pitch during a match: a tap substitutes (the default), or it
+  // swaps two players' positions. Kept for this visit; a new visit starts
+  // on substitutions, so a tap never moves someone by surprise.
+  let pitchMode = 'sub';
+  let movePid = null;
 
   const state = () => S.state;
   const claimLink = () => (ctx.isPlayer?.() ? '' : CLAIM_LINK);
@@ -814,6 +822,41 @@ export function mountLive(view, ctx) {
     });
   }
 
+  // Formation name for everyone; the controller also chooses what a tap on
+  // the pitch does. Substitutions stay the default.
+  function pitchBar(st) {
+    const moving = control() && ['running', 'break'].includes(st.status);
+    const marked = movePid ? who(st, movePid) : null;
+    return `<p class="pane-hint">מערך <b class="num" dir="ltr">${esc(M.formationNow(st))}</b></p>
+      ${moving ? `<div class="seg pitch-mode" role="radiogroup" aria-label="מה הקשה על שחקן עושה">
+        <button type="button" role="radio" data-pitch-mode="sub" aria-checked="${pitchMode !== 'pos'}" aria-selected="${pitchMode !== 'pos'}">חילוף</button>
+        <button type="button" role="radio" data-pitch-mode="pos" aria-checked="${pitchMode === 'pos'}" aria-selected="${pitchMode === 'pos'}">עמדות</button>
+      </div>
+      <p class="pane-hint">${pitchMode === 'pos'
+        ? (marked?.name ? `<b>${esc(shortName(marked.name))}</b> — הקישו על מי שיחליף איתו עמדה` : 'הקישו על שני שחקנים להחלפת עמדות')
+        : 'הקישו על שחקן לחילוף'}</p>` : ''}`;
+  }
+
+  // Two players on the pitch trade positions, recorded at this minute. The
+  // starting lineup is untouched; the swap is a shape event like the sheet's,
+  // without the sheet or its save button.
+  function swapOnPitch(a, b) {
+    const st = state();
+    if (!st || !['running', 'break'].includes(st.status)) return;
+    const moves = M.onField(st).map((x) => ({ pid: x.pid, pos: x.pos }));
+    const A = moves.find((m) => m.pid === a);
+    const B = moves.find((m) => m.pid === b);
+    movePid = null;
+    if (!A || !B || A.pos === B.pos) {
+      toast(A && B ? 'שניהם באותה עמדה' : 'השחקן כבר לא על המגרש');
+      render();
+      return;
+    }
+    [A.pos, B.pos] = [B.pos, A.pos];
+    act({ t: 'shape', id: uid(), formation: '', moves, ...M.stampNow(st, now()) },
+      `${esc(shortName(who(st, a).name))} ו${esc(shortName(who(st, b).name))} החליפו עמדות`);
+  }
+
   function render() {
     if (!alive) return;
     // Not under a finger: a redraw between touch-down and lift replaces the
@@ -827,6 +870,7 @@ export function mountLive(view, ctx) {
 
     const ctl = control();
     const field = M.onField(st);
+    if (movePid && !field.some((f) => f.pid === movePid)) movePid = null;
     const benchPlayers = subBench(st).sort(byNumber);
     const scroll = window.scrollY;
     const coach = ctx.canMinutes();
@@ -886,8 +930,8 @@ export function mountLive(view, ctx) {
         ${paneTabs}
         <div class="panes" data-panes>
           <section class="pane" id="pane-pitch" role="tabpanel" aria-label="מגרש"${pane === 'pitch' ? '' : ' hidden'}>
-            <p class="pane-hint">מערך <b class="num" dir="ltr">${esc(M.formationNow(st))}</b>${ctl && ['running', 'break'].includes(st.status) ? ' · הקישו על שחקן לחילוף' : ''}</p>
-            ${pitchHtml(st, setup ? st.lineup : field, { interactive: ctl && ['running', 'break'].includes(st.status) })}
+            ${pitchBar(st, field)}
+            ${pitchHtml(st, setup ? st.lineup : field, { interactive: ctl && ['running', 'break'].includes(st.status) && pitchMode !== 'pos', move: ctl && ['running', 'break'].includes(st.status) && pitchMode === 'pos', selected: movePid })}
             ${benchPlayers.length && !setup ? `<div class="bench"><span class="bench-label">ספסל</span>
               ${benchPlayers.map((p) => `<${ctl ? 'button type="button"' : 'span'} class="bench-p" data-bench="${esc(p.id)}"><span class="num">${p.number ?? '·'}</span>${esc(shortName(p.name))}</${ctl ? 'button' : 'span'}>`).join('')}
             </div>` : ''}
@@ -1950,6 +1994,18 @@ export function mountLive(view, ctx) {
     if (a === 'clear') {
       if (!(await confirmSheet({ title: 'לסגור את המסך החי?', text: 'התוצאה כבר שמורה בעונה. המסך החי יתפנה למשחק הבא.', ok: 'סגירה' }))) return;
       try { await S.admin('clearLive'); } catch (err) { toast(esc(err.message), { kind: 'err' }); }
+      return;
+    }
+    if (t.dataset.pitchMode && control() && ['running', 'break'].includes(st.status)) {
+      pitchMode = t.dataset.pitchMode === 'pos' ? 'pos' : 'sub';
+      movePid = null;
+      render();
+      return;
+    }
+    if (t.dataset.move && control() && ['running', 'break'].includes(st.status)) {
+      const pid = t.dataset.move;
+      if (!movePid || movePid === pid) { movePid = movePid === pid ? null : pid; render(); return; }
+      swapOnPitch(movePid, pid);
       return;
     }
     if (t.dataset.field && control()) { subSheet({ outPid: t.dataset.field }); return; }

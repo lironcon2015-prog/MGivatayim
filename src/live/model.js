@@ -482,10 +482,15 @@ export function minutesPlayed(state, now = null) {
 // Where each player of a finished match played, in the order he first stood
 // there: the lineup, subs and formation changes walked like minutesPlayed. A
 // position held for less than `minMs` is left out (a formation change undone
-// at once, a swap for the last minute — the owner's pick); a player who held
-// none that long keeps the one he held longest. Only the names leave here,
-// never the time: a player's card must not tell how long he played. The
-// bridge walks the same way (positionsPlayed_), for the player's own phone.
+// at once, a swap for the last minute — the owner's pick). Under a minute is
+// the same rule, and the case it was asked for again: a substitute inherits
+// the player he replaced, then within a minute is moved to where he actually
+// plays — that inherited spell is not a position on his card, as long as he
+// held another one longer. A player who held none that long keeps the one he
+// held longest, so a short cameo is still a position and not a missed match.
+// Only the names leave here, never the time: a player's card must not tell
+// how long he played. The bridge walks the same way (positionsPlayed_), for
+// the player's own phone.
 export const POS_MIN_MS = 5 * 60000;
 export function positionsPlayed(state, minMs = POS_MIN_MS) {
   const out = {};

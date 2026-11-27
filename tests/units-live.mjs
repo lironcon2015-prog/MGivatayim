@@ -388,4 +388,29 @@ export async function run(test) {
     const shortMatch = { ...played, events: played.events.map((e) => (e.type === 'period_end' ? { ...e, atMs: 3 * MIN } : e)) };
     assert.deepEqual(norm(bridgeFn(shortMatch)), norm(M.positionsPlayed(shortMatch)));
   });
+
+  // A messy substitution puts the new player in the one he replaced. Moving
+  // him within a minute (the owner, on the pitch) must not leave that
+  // position on his card — not even when the place he actually played is
+  // itself under five minutes, so only the longest-spell fallback applies.
+  await test('a position held under a minute after a sub is not on the card', () => {
+    const swapped = {
+      format: [30],
+      lineup: [{ pid: 'a', pos: 'DM' }, { pid: 'b', pos: 'LW' }],
+      events: [
+        { type: 'period_start', period: 0, atMs: 0 },
+        { type: 'sub', period: 0, atMs: 10 * MIN, out: 'a', in: 'c', pos: 'DM' },
+        { type: 'shape', period: 0, atMs: 10 * MIN + 20_000, formation: '', moves: [{ pid: 'c', pos: 'LW' }, { pid: 'b', pos: 'DM' }] },
+        { type: 'period_end', period: 0, atMs: 30 * MIN },
+      ],
+    };
+    assert.deepEqual(M.positionsPlayed(swapped).c, ['LW'], 'the inherited spot lasted 20 seconds');
+    assert.deepEqual(M.positionsPlayed(swapped).b, ['LW', 'DM']);
+    const brief = { ...swapped, events: swapped.events.map((e) => (e.type === 'period_end' ? { ...e, atMs: 10 * MIN + 20_000 + 3 * MIN } : e)) };
+    assert.deepEqual(M.positionsPlayed(brief).c, ['LW'], 'three minutes at the real spot still beats twenty seconds');
+    const bridgeFn = createBridge().fn('positionsPlayed_');
+    const norm = (o) => JSON.parse(JSON.stringify(o));
+    assert.deepEqual(norm(bridgeFn(swapped).c), ['LW']);
+    assert.deepEqual(norm(bridgeFn(brief).c), ['LW']);
+  });
 }

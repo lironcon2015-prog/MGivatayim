@@ -1494,7 +1494,7 @@ html:has(body.with-dock) { scroll-padding-bottom: calc(var(--nav-space) + var(--
   position: absolute; transform: translate(-50%, -50%); width: 86px; padding: 0; border: 0; background: none;
   display: grid; justify-items: center; gap: 4px; color: inherit; font: inherit;
 }
-button.pl { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button.pl, .pl[role="button"] { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .pl-num {
   width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: .98rem;
   background: var(--gold-fill); color: var(--on-gold); border: 2px solid rgba(255, 255, 255, .22);

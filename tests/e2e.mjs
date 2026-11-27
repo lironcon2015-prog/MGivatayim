@@ -836,12 +836,22 @@ await step('two players swap positions on the pitch, saved at once, with no shee
   expect(was[p1] && was[p2] && was[p1] !== was[p2], 'no two players stand in different positions: ' + JSON.stringify(was));
   const shapes = () => liveFile().events.filter((e) => e.type === 'shape');
   const before = shapes().length;
-  await admin.locator(`#pane-pitch [data-move="${p1}"]`).click();
+  // A tap used to redraw the whole screen, and on a phone that jumps the page.
+  await admin.evaluate(() => window.scrollTo(0, 240));
+  const y = await admin.evaluate(() => window.scrollY);
+  expect(y > 0, 'the live screen does not scroll, so a jump cannot be seen');
+  const pitch = await admin.locator('#pane-pitch .pitch').elementHandle();
+  const tap = (pid) => admin.locator(`#pane-pitch [data-move="${pid}"]`).evaluate((el) => el.click());
+  await tap(p1);
+  expect(await admin.evaluate((node) => node.isConnected, pitch), 'marking a player redrew the pitch');
   expect(await admin.locator(`#pane-pitch [data-move="${p1}"]`).getAttribute('aria-pressed') === 'true', 'the first player is not marked');
   expect(await admin.locator('.sheet').count() === 0, 'marking a player opened a sheet');
-  await admin.locator(`#pane-pitch [data-move="${p2}"]`).click();
+  expect(await admin.evaluate(() => window.scrollY) === y, 'marking a player scrolled the page');
+  await tap(p2);
   let ev;
   for (let k = 0; k < 80 && !(ev = shapes().length > before ? shapes()[shapes().length - 1] : null); k++) await new Promise((r) => setTimeout(r, 100));
+  await admin.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+  expect(await admin.evaluate(() => window.scrollY) === y, 'swapping scrolled the page');
   expect(ev && ev.formation === '', 'the swap was recorded as a formation change: ' + JSON.stringify(ev));
   const pos = Object.fromEntries((ev?.moves || []).map((m) => [m.pid, m.pos]));
   expect(pos[p1] === was[p2] && pos[p2] === was[p1], 'the two did not trade positions: ' + JSON.stringify(ev?.moves));

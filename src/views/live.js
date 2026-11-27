@@ -161,9 +161,12 @@ export function timelineHtml(state, { interactive = false, us: usName = '', wall
 // the touchline before he knows his name or number.
 // `move` — on the pitch itself, during the match: a tap marks a player, a
 // tap on another swaps their positions and records it at once. No sheet.
+// The marker is not a button: a tap focuses a button, and on iPhone that
+// scrolls the page to an absolutely positioned one. A mark also does not
+// redraw the screen — a redraw under the finger jumps it too.
 function pitchHtml(state, slots, { interactive, edit = false, swap = false, selected = null, wave = null, move = false }) {
   const placed = layout(slots);
-  const tag = interactive || edit || swap || wave || move ? 'button' : 'div';
+  const tag = move ? 'div' : (interactive || edit || swap || wave ? 'button' : 'div');
   return `<div class="pitch${wave ? ' wave' : ''}" dir="ltr">
     <svg class="pitch-lines" viewBox="0 0 100 133" preserveAspectRatio="none" aria-hidden="true">
       <rect x="3" y="3" width="94" height="127" rx="2"/><line x1="3" y1="66.5" x2="97" y2="66.5"/><circle cx="50" cy="66.5" r="11"/>
@@ -179,7 +182,7 @@ function pitchHtml(state, slots, { interactive, edit = false, swap = false, sele
       const p = who(state, s.pid);
       const act = wave ? ` type="button" data-out="${esc(s.pid)}" aria-pressed="${wave.has(s.pid)}" aria-label="${esc(`${p.number ?? ''} ${p.name}, ${posLabel(s.pos)} — יוצא`.trim())}"`
         : swap ? ` type="button" data-swap="${esc(s.pid)}" aria-pressed="${s.pid === selected}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)}`)}"`
-        : move ? ` type="button" data-move="${esc(s.pid)}" aria-pressed="${s.pid === selected}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)} — החלפת עמדה`)}"`
+        : move ? ` role="button" data-move="${esc(s.pid)}" aria-pressed="${s.pid === selected}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)} — החלפת עמדה`)}"`
         : edit ? ` type="button" data-slotp="${esc(s.pid)}" data-slot="${esc(s.pos)}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)} — החלפה`)}"`
         : interactive ? ` type="button" data-field="${esc(s.pid)}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)} — חילוף`)}"` : '';
       return `<${tag} class="pl${isKeeper(s.pos) ? ' gk' : ''}${(swap || move) && s.pid === selected ? ' sel' : ''}" ${at}${act}>
@@ -327,6 +330,15 @@ export function mountLive(view, ctx) {
   // on substitutions, so a tap never moves someone by surprise.
   let pitchMode = 'sub';
   let movePid = null;
+  // A redraw that replaces the screen under a tap (the swap itself). The
+  // scroll is taken before the tap's focus can move it, and put back after
+  // the new layout, or iPhone jumps the page.
+  let holdScroll = null;
+  function pinScroll() {
+    holdScroll = window.scrollY;
+    const ae = document.activeElement;
+    if (ae && view.contains(ae) && ae.matches('button')) ae.blur();
+  }
 
   const state = () => S.state;
   const claimLink = () => (ctx.isPlayer?.() ? '' : CLAIM_LINK);
@@ -832,7 +844,7 @@ export function mountLive(view, ctx) {
         <button type="button" role="radio" data-pitch-mode="sub" aria-checked="${pitchMode !== 'pos'}" aria-selected="${pitchMode !== 'pos'}">חילוף</button>
         <button type="button" role="radio" data-pitch-mode="pos" aria-checked="${pitchMode === 'pos'}" aria-selected="${pitchMode === 'pos'}">עמדות</button>
       </div>
-      <p class="pane-hint">${pitchMode === 'pos'
+      <p class="pane-hint" data-move-hint>${pitchMode === 'pos'
         ? (marked?.name ? `<b>${esc(shortName(marked.name))}</b> — הקישו על מי שיחליף איתו עמדה` : 'הקישו על שני שחקנים להחלפת עמדות')
         : 'הקישו על שחקן לחילוף'}</p>` : ''}`;
   }
@@ -857,6 +869,23 @@ export function mountLive(view, ctx) {
       `${esc(shortName(who(st, a).name))} ו${esc(shortName(who(st, b).name))} החליפו עמדות`);
   }
 
+  // The mark only: the pitch stays the same nodes. A full redraw here is
+  // what jumped the screen on every tap.
+  function paintMove() {
+    const st = state();
+    const hint = view.querySelector('[data-move-hint]');
+    if (!hint || !st) return;
+    view.querySelectorAll('#pane-pitch [data-move]').forEach((b) => {
+      const on = b.dataset.move === movePid;
+      b.classList.toggle('sel', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    const marked = movePid ? who(st, movePid) : null;
+    hint.innerHTML = marked?.name
+      ? `<b>${esc(shortName(marked.name))}</b> — הקישו על מי שיחליף איתו עמדה`
+      : 'הקישו על שני שחקנים להחלפת עמדות';
+  }
+
   function render() {
     if (!alive) return;
     // Not under a finger: a redraw between touch-down and lift replaces the
@@ -872,7 +901,9 @@ export function mountLive(view, ctx) {
     const field = M.onField(st);
     if (movePid && !field.some((f) => f.pid === movePid)) movePid = null;
     const benchPlayers = subBench(st).sort(byNumber);
-    const scroll = window.scrollY;
+    const scroll = holdScroll ?? window.scrollY;
+    const pinned = holdScroll;
+    holdScroll = null;
     const coach = ctx.canMinutes();
     const cfg = coach ? ctx.coachCfg(st.id) : null;
     if (!coach) tab = 'match';
@@ -914,6 +945,7 @@ export function mountLive(view, ctx) {
       fitDock();
       watchMini();
       window.scrollTo(0, scroll);
+      if (pinned != null) requestAnimationFrame(() => window.scrollTo(0, pinned));
       hydratePosters(view);
       tick();
       return;
@@ -949,6 +981,7 @@ export function mountLive(view, ctx) {
     fitDock();
     watchMini();
     window.scrollTo(0, scroll);
+    if (pinned != null) requestAnimationFrame(() => window.scrollTo(0, pinned));
     hydratePosters(view);
     tick();
   }
@@ -1927,7 +1960,7 @@ export function mountLive(view, ctx) {
   const ONE_TAP = new Set(['goal-them']);
   let lastTap = { a: '', at: 0 };
   const onClick = async (e) => {
-    const t = e.target.closest('button');
+    const t = e.target.closest('button, [data-move]');
     if (!t) return;
     const st = state();
     const a = t.dataset.act;
@@ -1999,12 +2032,14 @@ export function mountLive(view, ctx) {
     if (t.dataset.pitchMode && control() && ['running', 'break'].includes(st.status)) {
       pitchMode = t.dataset.pitchMode === 'pos' ? 'pos' : 'sub';
       movePid = null;
+      pinScroll();
       render();
       return;
     }
     if (t.dataset.move && control() && ['running', 'break'].includes(st.status)) {
       const pid = t.dataset.move;
-      if (!movePid || movePid === pid) { movePid = movePid === pid ? null : pid; render(); return; }
+      if (!movePid || movePid === pid) { movePid = movePid === pid ? null : pid; paintMove(); return; }
+      pinScroll();
       swapOnPitch(movePid, pid);
       return;
     }

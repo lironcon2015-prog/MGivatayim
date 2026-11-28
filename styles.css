@@ -1495,6 +1495,10 @@ html:has(body.with-dock) { scroll-padding-bottom: calc(var(--nav-space) + var(--
   display: grid; justify-items: center; gap: 4px; color: inherit; font: inherit;
 }
 button.pl, .pl[role="button"] { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* The hint under חילוף / עמדות stays one line, so marking a player does not
+   push the pitch down. */
+[data-move-hint] { min-height: 1.35em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pitch, [data-move-hint] { overflow-anchor: none; }
 .pl-num {
   width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: .98rem;
   background: var(--gold-fill); color: var(--on-gold); border: 2px solid rgba(255, 255, 255, .22);

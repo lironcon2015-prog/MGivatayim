@@ -185,7 +185,7 @@ function pitchHtml(state, slots, { interactive, edit = false, swap = false, sele
         : move ? ` role="button" data-move="${esc(s.pid)}" aria-pressed="${s.pid === selected}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)} — החלפת עמדה`)}"`
         : edit ? ` type="button" data-slotp="${esc(s.pid)}" data-slot="${esc(s.pos)}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)} — החלפה`)}"`
         : interactive ? ` type="button" data-field="${esc(s.pid)}" aria-label="${esc(`${p.name}, ${posLabel(s.pos)} — חילוף`)}"` : '';
-      return `<${tag} class="pl${isKeeper(s.pos) ? ' gk' : ''}${(swap || move) && s.pid === selected ? ' sel' : ''}" ${at}${act}>
+      return `<${tag} class="pl${isKeeper(s.pos) ? ' gk' : ''}${(swap || move) && s.pid === selected ? ' sel' : ''}" data-pid="${esc(s.pid)}" ${at}${act}>
         <span class="pl-num num">${p.number ?? '·'}</span><span class="pl-name">${esc(shortName(p.name))}</span></${tag}>`;
     }).join('')}
     ${placed.length ? '' : '<div class="pitch-empty">עוד לא נבחר הרכב</div>'}
@@ -330,9 +330,13 @@ export function mountLive(view, ctx) {
   // on substitutions, so a tap never moves someone by surprise.
   let pitchMode = 'sub';
   let movePid = null;
-  // A redraw that replaces the screen under a tap (the swap itself). The
-  // scroll is taken before the tap's focus can move it, and put back after
-  // the new layout, or iPhone jumps the page.
+  // While a position swap is being sent, redraws must not replace the screen.
+  // Replacing it (the swap, then "שולח…", then "כולם רואים") resets the scroll
+  // on iPhone. The players are moved on the pitch that is already there.
+  let quietUntil = 0;
+  let quietStamp = '';
+  // A redraw that replaces the screen under a tap (switching חילוף / עמדות).
+  // The scroll is taken before the tap can move it, and put back after.
   let holdScroll = null;
   function pinScroll() {
     holdScroll = window.scrollY;
@@ -865,8 +869,68 @@ export function mountLive(view, ctx) {
       return;
     }
     [A.pos, B.pos] = [B.pos, A.pos];
+    // The sends that follow (שולח…, then כולם רואים) redraw too. Same screen
+    // throughout: only where the two players stand changes.
+    quietStamp = screenStamp(st);
+    quietUntil = performance.now() + 4000;
     act({ t: 'shape', id: uid(), formation: '', moves, ...M.stampNow(st, now()) },
       `${esc(shortName(who(st, a).name))} ו${esc(shortName(who(st, b).name))} החליפו עמדות`);
+  }
+
+  // What a position swap does not change. Sorted, so a shape event (which is
+  // left out) and a new order of the same players do not count as a new screen.
+  function screenStamp(st) {
+    const sc = M.score(st);
+    const ids = (rows, key) => rows.map((r) => r[key]).sort().join(',');
+    return [
+      st.status, st.period, st.clock.running ? 1 : 0, sc.us, sc.them, M.formationNow(st),
+      tab, pane, pitchMode, S.hidden ? 1 : 0, S.netDown ? 1 : 0,
+      ids(M.onField(st), 'pid'), ids(subBench(st), 'id'),
+      ids(st.events.filter((e) => e.type !== 'shape'), 'id'),
+    ].join('|');
+  }
+
+  // The "שולח…" / "כולם רואים" mark, without rebuilding the scoreboard.
+  function patchSync() {
+    if (S.sync === 'offline' || S.sync === 'error') return false;
+    const head = view.querySelector('.sc-head');
+    if (!head) return false;
+    const cur = head.querySelector('.sc-sync');
+    const want = syncMark();
+    if (!want) { cur?.remove(); return true; }
+    const next = document.createElement('template');
+    next.innerHTML = want.trim();
+    const node = next.content.firstElementChild;
+    if (!node) return false;
+    if (cur && cur.className === node.className && cur.innerHTML === node.innerHTML) return true;
+    if (cur) cur.replaceWith(node);
+    else head.querySelector('.sc-side')?.before(node);
+    return true;
+  }
+
+  // Move the players already on the pitch. False means the screen itself
+  // changed (a goal, a sub, the whistle) and has to be drawn in full.
+  function settlePitch(st) {
+    if (!quietStamp || screenStamp(st) !== quietStamp || performance.now() > quietUntil) return false;
+    const pitch = view.querySelector('#pane-pitch .pitch');
+    if (!pitch) return false;
+    const placed = layout(M.onField(st));
+    for (const s of placed) {
+      const n = pitch.querySelector(`[data-pid="${CSS.escape(s.pid)}"]`);
+      if (!n) return false;
+      n.style.left = `${(s.x * 100).toFixed(1)}%`;
+      n.style.top = `${(s.y * 100).toFixed(1)}%`;
+      n.classList.toggle('gk', isKeeper(s.pos));
+      n.classList.remove('sel');
+      if (n.hasAttribute('aria-pressed')) n.setAttribute('aria-pressed', 'false');
+      const p = who(st, s.pid);
+      const label = `${p.name}, ${posLabel(s.pos)}`;
+      if (n.hasAttribute('data-move')) n.setAttribute('aria-label', `${label} — החלפת עמדה`);
+      else if (n.hasAttribute('data-field')) n.setAttribute('aria-label', `${label} — חילוף`);
+    }
+    const hint = view.querySelector('[data-move-hint]');
+    if (hint && !movePid) hint.textContent = pitchMode === 'pos' ? 'הקישו על שני שחקנים להחלפת עמדות' : 'הקישו על שחקן לחילוף';
+    return patchSync();
   }
 
   // The mark only: the pitch stays the same nodes. A full redraw here is
@@ -896,6 +960,9 @@ export function mountLive(view, ctx) {
     const st = state();
     if (!S.loaded) { view.innerHTML = '<section><div class="card gate"><p class="gate-lead" role="status">מתחבר למשחק…</p></div></section>'; return; }
     if (!st) { view.innerHTML = noLive(); fitDock(); return; }
+    // A position swap, and the "sending" redraws after it: the pitch stays
+    // the same nodes. Replacing them is what jumped the page.
+    if (quietUntil && settlePitch(st)) { tick(); return; }
 
     const ctl = control();
     const field = M.onField(st);
@@ -2039,7 +2106,6 @@ export function mountLive(view, ctx) {
     if (t.dataset.move && control() && ['running', 'break'].includes(st.status)) {
       const pid = t.dataset.move;
       if (!movePid || movePid === pid) { movePid = movePid === pid ? null : pid; paintMove(); return; }
-      pinScroll();
       swapOnPitch(movePid, pid);
       return;
     }

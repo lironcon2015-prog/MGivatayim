@@ -708,22 +708,26 @@ function putLeague_(req) {
   return saveLeague_(req.text, 'manual');
 }
 
-/* השליחה היומית: סוד ארוך ב-Script properties (LEAGUE_TOKEN), לא קוד המנהל —
-   מי ששולח את הקובץ לא צריך לקרוא שום דבר אחר. */
-function pushLeague_(req) {
+/* הסוד של השולח האוטומטי (אינסטינקט): LEAGUE_TOKEN ב-Script properties, לא קוד
+   המנהל. אחד לשתי הנקודות — הליגה והודעות המאמן (בעל הריפו: בלי סוד נוסף).
+   סוד שלא הוגדר או קצר מ-24 תווים — הכל נדחה. מי ששולח לא קורא שום דבר אחר. */
+function feedToken_(req) {
   const token = PropertiesService.getScriptProperties().getProperty('LEAGUE_TOKEN') || '';
   if (token.length < MIN_LEAGUE_TOKEN || !sameString_(String(req.token || ''), token)) throw fail_('סיסמה שגויה', 'bad_token');
+}
+
+function pushLeague_(req) {
+  feedToken_(req);
   return saveLeague_(req.text, 'auto');
 }
 
 /* ---------- הודעות המאמן (אינסטינקט) ----------
-   אותו רעיון כמו פיד הליגה: מי שמחזיק סוד אחד (COACH_TOKEN) שולח אירועים
+   אותו רעיון ואותו סוד כמו פיד הליגה (LEAGUE_TOKEN, feedToken_): השולח מעביר אירועים
    מובנים, והגשר מעדכן את העונה. אין לו קוד מנהל ואין לו קריאה לשום דבר אחר.
    התאריך מגיע מוחלט (YYYY-MM-DD) — "יום חמישי הבא" מתורגם אצלו, לא כאן.
    המזהה הוא הנושא + התאריך (training:2026-12-08, game:2026-12-10): שינוי
    שעה וביטול מעדכנים את אותו אימון, הסעה מעדכנת את אותו משחק.
    dryRun מחזיר מה היה משתנה ולא כותב. הטקסט המקורי נשמר ליד האירוע, לא על המסך. */
-const MIN_COACH_TOKEN = 24;
 const MAX_COACH_EVENTS = 20;
 const MAX_COACH_TEXT = 2000;
 const MAX_FEED_EVENTS = 120;
@@ -1105,8 +1109,7 @@ function applyCoachEvent_(season, feed, ev) {
 }
 
 function pushCoach_(req) {
-  const token = PropertiesService.getScriptProperties().getProperty('COACH_TOKEN') || '';
-  if (token.length < MIN_COACH_TOKEN || !sameString_(String(req.token || ''), token)) throw fail_('סיסמה שגויה', 'bad_token');
+  feedToken_(req);
   const events = coachEvents_(req);
   const dry = req.dryRun === true;
   return withLock_(() => {
@@ -2288,5 +2291,5 @@ function putSeason_(req) {
   });
 }
 
-return { doPost, doGet, handle_, json_, fail_, adminCode_, sameString_, isAdmin_, requireAdmin_, hash_, deviceId_, viewer_, notPlayer_, requireCoach_, root_, file_, pieces_, cacheText_, cacheKeep_, readJson_, writeJson_, withLock_, access_, hello_, requestAccess_, mailTo_, notifyRequest_, getSeason_, forParents_, forPlayers_, positionsPlayed_, message_, setMessage_, league_, utf8Bytes_, parseLeague_, saveLeague_, putLeague_, pushLeague_, coachClip_, coachTime_, coachDate_, coachWeekday_, coachWords_, coachSameTeam_, coachSubject_, coachTransportNote_, normalizeCoachEvent_, coachEvents_, coachRoutine_, coachPlayed_, coachFindFixture_, coachCleanStored_, coachRecord_, coachChanges_, coachShownTraining_, coachDiffTraining_, coachProjectTraining_, coachShownGame_, coachDiffGame_, coachProjectGame_, coachTrimFeed_, applyCoachEvent_, pushCoach_, posterDir_, youtubeId_, driveId_, metaContent_, fetchImage_, findPoster_, makePoster_, mapCoords_, expandMapLink_, putLogo_, getPoster_, live_, canControl_, requireControl_, seesLive_, checkLiveState_, getLive_, watchers_, startLive_, publishLive_, putLive_, finishLive_, setLiveCode_, claimLive_, clearLiveControl_, clearLive_, coach_, setTrainingChange_, setCoachMatch_, setAway_, awayFor_, cloudinary_, sha1Hex_, cloudSign_, gallery_, saveGallery_, uploader_, galleryId_, usedToday_, extraPhotos_, leftToday_, publicItem_, getGallery_, signUpload_, cleanMatchRef_, addGalleryItem_, findItem_, hideGalleryItem_, destroyCloud_, deleteGalleryItem_, restoreGalleryItem_, tagGalleryItem_, tagMe_, setGallery_, blockUploader_, grantQuota_, adminPing_, listUsers_, setStatus_, setRole_, renameUser_, removeUser_, replaceUser_, moveDevice_, entryCode_, setEntryCode_, redeemCode_, putSeason_ };
+return { doPost, doGet, handle_, json_, fail_, adminCode_, sameString_, isAdmin_, requireAdmin_, hash_, deviceId_, viewer_, notPlayer_, requireCoach_, root_, file_, pieces_, cacheText_, cacheKeep_, readJson_, writeJson_, withLock_, access_, hello_, requestAccess_, mailTo_, notifyRequest_, getSeason_, forParents_, forPlayers_, positionsPlayed_, message_, setMessage_, league_, utf8Bytes_, parseLeague_, saveLeague_, putLeague_, feedToken_, pushLeague_, coachClip_, coachTime_, coachDate_, coachWeekday_, coachWords_, coachSameTeam_, coachSubject_, coachTransportNote_, normalizeCoachEvent_, coachEvents_, coachRoutine_, coachPlayed_, coachFindFixture_, coachCleanStored_, coachRecord_, coachChanges_, coachShownTraining_, coachDiffTraining_, coachProjectTraining_, coachShownGame_, coachDiffGame_, coachProjectGame_, coachTrimFeed_, applyCoachEvent_, pushCoach_, posterDir_, youtubeId_, driveId_, metaContent_, fetchImage_, findPoster_, makePoster_, mapCoords_, expandMapLink_, putLogo_, getPoster_, live_, canControl_, requireControl_, seesLive_, checkLiveState_, getLive_, watchers_, startLive_, publishLive_, putLive_, finishLive_, setLiveCode_, claimLive_, clearLiveControl_, clearLive_, coach_, setTrainingChange_, setCoachMatch_, setAway_, awayFor_, cloudinary_, sha1Hex_, cloudSign_, gallery_, saveGallery_, uploader_, galleryId_, usedToday_, extraPhotos_, leftToday_, publicItem_, getGallery_, signUpload_, cleanMatchRef_, addGalleryItem_, findItem_, hideGalleryItem_, destroyCloud_, deleteGalleryItem_, restoreGalleryItem_, tagGalleryItem_, tagMe_, setGallery_, blockUploader_, grantQuota_, adminPing_, listUsers_, setStatus_, setRole_, renameUser_, removeUser_, replaceUser_, moveDevice_, entryCode_, setEntryCode_, redeemCode_, putSeason_ };
 }

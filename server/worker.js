@@ -10,7 +10,7 @@
 //   GET  /live          live match updates over a WebSocket (see LIVE below)
 //   POST /admin/<op>    the move from Drive, backups (admin code; see ADMIN)
 //   POST /league        the daily league file (Bearer LEAGUE_TOKEN; see LEAGUE)
-//   POST /coach         coach messages as structured events (Bearer COACH_TOKEN)
+//   POST /coach         coach messages as structured events (Bearer LEAGUE_TOKEN too)
 //
 // Settings (Cloudflare → Worker → Settings → Variables and Secrets):
 //   ADMIN_CODE, CLOUDINARY_CLOUD, CLOUDINARY_KEY, CLOUDINARY_SECRET,
@@ -18,8 +18,8 @@
 //   HELPER_URL, HELPER_TOKEN — the old Apps Script deployment, which still
 //   sends the access mail and reads Drive thumbnails (it runs as the owner).
 //   ALLOW_IMPORT=1 — only while moving from Drive; remove it after.
-//   LEAGUE_TOKEN — the secret the daily league sender holds (24+ characters).
-//   COACH_TOKEN — the secret for coach-message events (24+ characters). Not LEAGUE_TOKEN.
+//   LEAGUE_TOKEN — the secret the automatic sender holds (24+ characters), for
+//   both /league and /coach. There is no separate coach secret.
 import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -35,7 +35,7 @@ const CORS = {
 const MAX_BODY = 4 * 1024 * 1024;      // a logo is ~270KB of base64, a season 400K characters
 const MAX_FETCH = 6 * 1024 * 1024;     // a page or an image the bridge reads
 const FETCH_MS = 15000;
-const PROP_KEYS = ['ADMIN_CODE', 'NOTIFY_EMAIL', 'CLOUDINARY_CLOUD', 'CLOUDINARY_KEY', 'CLOUDINARY_SECRET', 'OWNER_EMAIL', 'LEAGUE_TOKEN', 'COACH_TOKEN'];
+const PROP_KEYS = ['ADMIN_CODE', 'NOTIFY_EMAIL', 'CLOUDINARY_CLOUD', 'CLOUDINARY_KEY', 'CLOUDINARY_SECRET', 'OWNER_EMAIL', 'LEAGUE_TOKEN'];
 const MAX_LEAGUE = 200 * 1024;          // the league file is ~10KB
 const MAX_COACH = 64 * 1024;            // a batch of coach events
 const MAX_SOCKETS = 300;
@@ -220,8 +220,8 @@ export class Team extends DurableObject {
   }
 
   /* ---------- COACH: structured events from the coach's messages ----------
-     POST /coach, Authorization: Bearer <COACH_TOKEN>, a JSON body.
-     The token can do nothing else. dryRun reports the diff and writes nothing.
+     POST /coach, Authorization: Bearer <LEAGUE_TOKEN>, a JSON body — the same
+     secret as /league, and it can do nothing else. dryRun reports the diff and writes nothing.
      200 saved or previewed, 401 wrong secret, 400 a bad event (the reason in
      the body), 413 too big, 405 not POST. */
   async coach(request) {

@@ -194,8 +194,7 @@ Script property בשם `NOTIFY_EMAIL` עם הכתובת; לכיבוי: `NOTIFY_E
 | `HELPER_URL` | כתובת הגשר של גוגל: `https://script.google.com/macros/s/AKfycbySPj1RCXKbzf7CIe6HlDFFnsRFDqgmGoFugT5P9T9wcCqkduS0k9rrtWVqcWYs6xnbyg/exec` |
 | `HELPER_TOKEN` | הרצף מסעיף 4 בשלב 3 |
 | `ALLOW_IMPORT` | `1` — רק לזמן המעבר |
-| `LEAGUE_TOKEN` | הסיסמה של שליחת טבלת הליגה היומית (ראו "טבלת הליגה" למטה) |
-| `COACH_TOKEN` | הסיסמה של הודעות המאמן (ראו "הודעות המאמן" למטה). לא אותה סיסמה |
+| `LEAGUE_TOKEN` | הסיסמה של השולח האוטומטי — טבלת הליגה היומית והודעות המאמן (ראו "טבלת הליגה" ו"הודעות המאמן" למטה) |
 
 **Deploy** (או Save) בסוף. סוד שנשמר נשאר גם בכל עדכון עתידי מגיטהאב.
 
@@ -270,7 +269,7 @@ Content-Type: text/plain; charset=utf-8
 
 ```
 POST https://mg.lironcon.com/coach
-Authorization: Bearer <COACH_TOKEN>
+Authorization: Bearer <LEAGUE_TOKEN>
 Content-Type: application/json
 ```
 
@@ -305,9 +304,8 @@ Content-Type: application/json
 הסעה בלי `notes` מורכבת: `הסעה 15:45 קניון גבעתיים · 30 ₪ · חזרה 19:15` (`depart`, `from`, `cost`, `back`).
 הערה של הסעה מחליפה הערה קודמת; `kit` נשאר. משחק שכבר שוחק — `played`.
 
-**הסיסמה, פעם אחת:** סיסמה אקראית של 32 תווים לפחות, אחרת משל הליגה. בקלאודפלייר: **Workers & Pages** ←
-`mgivatayim` ← **Settings** ← **Variables and Secrets** ← **Add** ← סוג **Secret**, שם `COACH_TOKEN` ← **Deploy**.
-פחות מ-24 תווים, או סוד שעוד לא הוגדר — כל שליחה נענית `401`, וזה בטוח. את הסיסמה נותנים רק לאינסטינקט.
+**הסיסמה:** אותה סיסמה של טבלת הליגה (`LEAGUE_TOKEN`) — אין סוד נפרד להודעות המאמן. בלי `LEAGUE_TOKEN`, או
+עם פחות מ-24 תווים, כל שליחה לשתי הנקודות נענית `401`. קוד המנהל לא עובר באף אחת מהן. את הסיסמה נותנים רק לאינסטינקט.
 
 ## פרטיות
 

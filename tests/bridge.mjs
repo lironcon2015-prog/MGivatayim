@@ -1203,13 +1203,17 @@ console.log('gallery:');
     },
   });
 
-  test('the coach feed needs its own long secret, not the admin code and not the league token', () => {
+  test('the coach feed takes the league secret — one secret for the sender, never the admin code', () => {
     const ev = { type: 'time', date: '2026-12-08', start: '17:30', end: '19:00' };
     assert.equal(err(C.post({ action: 'pushCoach', events: [ev] })), 'bad_token', 'no secret set');
-    C.setProp('COACH_TOKEN', 'short'); C.clearCache();
-    assert.equal(err(send({ events: [ev] })), 'bad_token', 'a short secret is no secret');
+    assert.equal(err(send({ events: [ev] })), 'bad_token', 'no secret set: even the right-looking token is refused');
     C.setProp('COACH_TOKEN', TOKEN); C.clearCache();
-    assert.equal(err(C.post({ action: 'pushCoach', token: 'L'.repeat(40), events: [ev] })), 'bad_token');
+    assert.equal(err(send({ events: [ev] })), 'bad_token', 'COACH_TOKEN alone opens nothing');
+    C.setProp('LEAGUE_TOKEN', 'short'); C.clearCache();
+    assert.equal(err(C.post({ action: 'pushCoach', token: 'short', events: [ev] })), 'bad_token', 'a short secret is no secret');
+    C.setProp('LEAGUE_TOKEN', TOKEN); C.clearCache();
+    assert.equal(err(C.post({ action: 'pushCoach', events: [ev] })), 'bad_token', 'no token sent');
+    assert.equal(err(C.post({ action: 'pushCoach', token: TOKEN + 'x', events: [ev] })), 'bad_token');
     assert.equal(err(C.post({ action: 'pushCoach', token: ADMIN, events: [ev] })), 'bad_token', 'the admin code is not this token');
     assert.equal(err(send({ events: [{ type: 'time', date: 'יום שלישי', start: '17:30' }] })), 'bad_date');
     assert.equal(err(send({ events: [{ type: 'time', date: '10.12.2026', start: '17:30' }] })), 'bad_date');

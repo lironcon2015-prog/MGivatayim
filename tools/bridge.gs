@@ -705,22 +705,26 @@ function putLeague_(req) {
   return saveLeague_(req.text, 'manual');
 }
 
-/* השליחה היומית: סוד ארוך ב-Script properties (LEAGUE_TOKEN), לא קוד המנהל —
-   מי ששולח את הקובץ לא צריך לקרוא שום דבר אחר. */
-function pushLeague_(req) {
+/* הסוד של השולח האוטומטי (אינסטינקט): LEAGUE_TOKEN ב-Script properties, לא קוד
+   המנהל. אחד לשתי הנקודות — הליגה והודעות המאמן (בעל הריפו: בלי סוד נוסף).
+   סוד שלא הוגדר או קצר מ-24 תווים — הכל נדחה. מי ששולח לא קורא שום דבר אחר. */
+function feedToken_(req) {
   const token = PropertiesService.getScriptProperties().getProperty('LEAGUE_TOKEN') || '';
   if (token.length < MIN_LEAGUE_TOKEN || !sameString_(String(req.token || ''), token)) throw fail_('סיסמה שגויה', 'bad_token');
+}
+
+function pushLeague_(req) {
+  feedToken_(req);
   return saveLeague_(req.text, 'auto');
 }
 
 /* ---------- הודעות המאמן (אינסטינקט) ----------
-   אותו רעיון כמו פיד הליגה: מי שמחזיק סוד אחד (COACH_TOKEN) שולח אירועים
+   אותו רעיון ואותו סוד כמו פיד הליגה (LEAGUE_TOKEN, feedToken_): השולח מעביר אירועים
    מובנים, והגשר מעדכן את העונה. אין לו קוד מנהל ואין לו קריאה לשום דבר אחר.
    התאריך מגיע מוחלט (YYYY-MM-DD) — "יום חמישי הבא" מתורגם אצלו, לא כאן.
    המזהה הוא הנושא + התאריך (training:2026-12-08, game:2026-12-10): שינוי
    שעה וביטול מעדכנים את אותו אימון, הסעה מעדכנת את אותו משחק.
    dryRun מחזיר מה היה משתנה ולא כותב. הטקסט המקורי נשמר ליד האירוע, לא על המסך. */
-const MIN_COACH_TOKEN = 24;
 const MAX_COACH_EVENTS = 20;
 const MAX_COACH_TEXT = 2000;
 const MAX_FEED_EVENTS = 120;
@@ -1102,8 +1106,7 @@ function applyCoachEvent_(season, feed, ev) {
 }
 
 function pushCoach_(req) {
-  const token = PropertiesService.getScriptProperties().getProperty('COACH_TOKEN') || '';
-  if (token.length < MIN_COACH_TOKEN || !sameString_(String(req.token || ''), token)) throw fail_('סיסמה שגויה', 'bad_token');
+  feedToken_(req);
   const events = coachEvents_(req);
   const dry = req.dryRun === true;
   return withLock_(() => {

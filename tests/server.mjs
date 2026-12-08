@@ -832,7 +832,7 @@ if (Miniflare) {
     compatibilityFlags: ['nodejs_compat'],
     durableObjects: { TEAM: { className: 'Team', useSQLite: true } },
     durableObjectsPersist: persist,
-    bindings: { ADMIN_CODE: ADMIN, COACH_TOKEN: TOKEN, LEAGUE_TOKEN: LEAGUE },
+    bindings: { ADMIN_CODE: ADMIN, COACH_TOKEN: TOKEN, LEAGUE_TOKEN: LEAGUE },  // COACH_TOKEN set only to prove it opens nothing
     port: 0,
   });
   try {
@@ -840,13 +840,13 @@ if (Miniflare) {
     const bridge = (body) => fetch(SERVER, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }).then((r) => r.json());
-    const coach = (body, token = TOKEN, method = 'POST') => fetch(SERVER + '/coach', {
+    const coach = (body, token = LEAGUE, method = 'POST') => fetch(SERVER + '/coach', {
       method,
       headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), 'Content-Type': 'application/json' },
       body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined,
     });
     const season = async () => (await bridge({ action: 'getSeason', adminCode: ADMIN })).result;
-    await test('/coach: a dry run previews, a save lands once, and the other secrets do not work', async () => {
+    await test('/coach: the league secret works, a dry run previews, a save lands once, and other secrets do not', async () => {
       const saved = await bridge({
         action: 'putSeason', adminCode: ADMIN, baseVersion: 0,
         season: {
@@ -857,7 +857,8 @@ if (Miniflare) {
       });
       assert.equal(saved.ok, true, JSON.stringify(saved));
       assert.equal((await coach({ type: 'time', date: '2026-12-08', start: '17:30' }, null)).status, 401);
-      assert.equal((await coach({ type: 'time', date: '2026-12-08', start: '17:30' }, LEAGUE)).status, 401);
+      assert.equal((await coach({ type: 'time', date: '2026-12-08', start: '17:30' }, TOKEN)).status, 401, 'COACH_TOKEN opens nothing');
+      assert.equal((await coach({ type: 'time', date: '2026-12-08', start: '17:30' }, LEAGUE + 'x')).status, 401);
       assert.equal((await coach({ type: 'time', date: '2026-12-08', start: '17:30' }, ADMIN)).status, 401);
       const bad = await coach({ type: 'time', date: '10.12.2026', start: '17:30' });
       assert.equal(bad.status, 400);

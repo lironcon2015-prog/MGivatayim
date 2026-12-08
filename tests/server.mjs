@@ -817,6 +817,77 @@ if (Miniflare) {
   }
 }
 
+/* ---------- 8: coach events over HTTP, the way Instinct sends them ---------- */
+if (Miniflare) {
+  console.log('coach:');
+  const TOKEN = 'C'.repeat(40);
+  const LEAGUE = 'L'.repeat(40);
+  const persist = mkdtempSync(join(tmpdir(), 'mg-coach-'));
+  const mf = new Miniflare({
+    modules: true,
+    modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }],
+    scriptPath: join(ROOT, 'server/worker.js'),
+    modulesRoot: join(ROOT, 'server'),
+    compatibilityDate: '2026-07-01',
+    compatibilityFlags: ['nodejs_compat'],
+    durableObjects: { TEAM: { className: 'Team', useSQLite: true } },
+    durableObjectsPersist: persist,
+    bindings: { ADMIN_CODE: ADMIN, COACH_TOKEN: TOKEN, LEAGUE_TOKEN: LEAGUE },
+    port: 0,
+  });
+  try {
+    const SERVER = String(await mf.ready).replace(/\/$/, '');
+    const bridge = (body) => fetch(SERVER, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }).then((r) => r.json());
+    const coach = (body, token = TOKEN, method = 'POST') => fetch(SERVER + '/coach', {
+      method,
+      headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), 'Content-Type': 'application/json' },
+      body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined,
+    });
+    const season = async () => (await bridge({ action: 'getSeason', adminCode: ADMIN })).result;
+    await test('/coach: a dry run previews, a save lands once, and the other secrets do not work', async () => {
+      const saved = await bridge({
+        action: 'putSeason', adminCode: ADMIN, baseVersion: 0,
+        season: {
+          team: { name: 'מכבי גבעתיים' },
+          trainings: [{ day: '2', start: '18:30', end: '', venue: { name: 'כפר המכביה', address: '' } }],
+          trainingChanges: [], fixtures: [], matches: [],
+        },
+      });
+      assert.equal(saved.ok, true, JSON.stringify(saved));
+      assert.equal((await coach({ type: 'time', date: '2026-12-08', start: '17:30' }, null)).status, 401);
+      assert.equal((await coach({ type: 'time', date: '2026-12-08', start: '17:30' }, LEAGUE)).status, 401);
+      assert.equal((await coach({ type: 'time', date: '2026-12-08', start: '17:30' }, ADMIN)).status, 401);
+      const bad = await coach({ type: 'time', date: '10.12.2026', start: '17:30' });
+      assert.equal(bad.status, 400);
+      assert.equal((await bad.json()).code, 'bad_date');
+      assert.equal((await coach('not json')).status, 400);
+      assert.equal((await coach({ type: 'time', date: '2026-12-08', start: '17:30', text: 'x'.repeat(70 * 1024) })).status, 413);
+      assert.equal((await coach(null, TOKEN, 'GET')).status, 405);
+      const preview = await (await coach({ dryRun: true, events: [{ type: 'time', date: '2026-12-08', start: '17:30', end: '19:00', notes: 'טרנינג ארוך' }] })).json();
+      assert.equal(preview.ok, true);
+      assert.equal(preview.dryRun, true);
+      assert.equal(preview.saved, false);
+      assert.equal(preview.version, null);
+      assert.equal(preview.events[0].id, 'training:2026-12-08');
+      assert.equal(preview.events[0].action, 'update');
+      assert.equal((await season()).version, 1, 'dry run wrote nothing');
+      const live = await (await coach({ type: 'time', date: '2026-12-08', start: '17:30', end: '19:00', notes: 'טרנינג ארוך', text: 'הוקדם' })).json();
+      assert.equal(live.saved, true);
+      assert.equal(live.version, 2);
+      assert.equal((await season()).season.trainingChanges[0].note, 'טרנינג ארוך');
+      const again = await (await coach({ type: 'time', date: '2026-12-08', start: '17:30', end: '19:00' })).json();
+      assert.equal(again.saved, false);
+      assert.equal(again.events[0].action, 'unchanged');
+      assert.equal((await season()).version, 2);
+    });
+  } finally {
+    await mf.dispose();
+    rmSync(persist, { recursive: true, force: true });
+  }
+}
+
 console.log(`\nserver: ${passed} passed, ${failures.length} failed`);
 // A phone's timers (a poll scheduled far ahead) must not hold the run open.
 process.exit(failures.length ? 1 : 0);

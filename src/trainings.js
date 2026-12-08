@@ -62,6 +62,7 @@ export function trainingWeek(season, games, now = new Date(), ahead = 0) {
       start: time(c.start) || base?.start || '',
       end: time(c.end) || base?.end || '',
       venue: hasVenue ? venueOf(c.venue, home) : base?.venue || venueOf(null, home),
+      note: text(c.note),
     };
   };
 
@@ -112,11 +113,11 @@ export function trainingWeek(season, games, now = new Date(), ahead = 0) {
     // week's, so it closes the week, "to be set" where the day goes.
     if (g.tbd === true && !played) {
       items.push({ kind: 'game', tbd: true, date: g.date, start: time(g.time), opponent: text(g.opponent), home: g.home !== false,
-        round: g.round ?? null, friendly: g.friendly === true, venue: g.venue || null, past: false, today: false });
+        round: g.round ?? null, friendly: g.friendly === true, venue: g.venue || null, arrival: g.arrival || '', kit: g.kit || '', note: text(g.note), past: false, today: false });
       continue;
     }
     items.push({ kind: 'game', date: g.date, start: time(g.time), opponent: text(g.opponent), home: g.home !== false,
-      round: g.round ?? null, friendly: g.friendly === true, venue: g.venue || null,
+      round: g.round ?? null, friendly: g.friendly === true, venue: g.venue || null, arrival: g.arrival || '', kit: g.kit || '', note: text(g.note),
       ...(played ? { gf: g.gf, ga: g.ga } : {}), past: played || g.date < today, today: g.date === today });
   }
   items.sort((a, b) => (a.tbd === true) - (b.tbd === true) || a.date.localeCompare(b.date) || (a.kind === 'game') - (b.kind === 'game'));

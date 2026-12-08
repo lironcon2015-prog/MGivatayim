@@ -47,6 +47,7 @@ const LIVE_FILE = 'live.json';
 const COACH_FILE = 'coach.json';
 const MESSAGE_FILE = 'message.json';
 const LEAGUE_FILE = 'league.json';
+const FEED_FILE = 'coach-feed.json';
 
 const MIN_ADMIN_CODE = 12;
 const MIN_DEVICE_KEY = 32;
@@ -160,6 +161,8 @@ function handle_(req) {
     case 'putLeague':     return putLeague_(req);
     // מי שמחזיק את סוד הליגה (השליחה היומית לשרת)
     case 'pushLeague':    return pushLeague_(req);
+    // מי שמחזיק את סוד הודעות המאמן (אינסטינקט) — רק הנקודה הזו
+    case 'pushCoach':     return pushCoach_(req);
     case 'makePoster':    return makePoster_(req);
     case 'expandMapLink': return expandMapLink_(req);
     case 'putLogo':       return putLogo_(req);
@@ -710,6 +713,429 @@ function pushLeague_(req) {
   return saveLeague_(req.text, 'auto');
 }
 
+/* ---------- הודעות המאמן (אינסטינקט) ----------
+   אותו רעיון כמו פיד הליגה: מי שמחזיק סוד אחד (COACH_TOKEN) שולח אירועים
+   מובנים, והגשר מעדכן את העונה. אין לו קוד מנהל ואין לו קריאה לשום דבר אחר.
+   התאריך מגיע מוחלט (YYYY-MM-DD) — "יום חמישי הבא" מתורגם אצלו, לא כאן.
+   המזהה הוא הנושא + התאריך (training:2026-12-08, game:2026-12-10): שינוי
+   שעה וביטול מעדכנים את אותו אימון, הסעה מעדכנת את אותו משחק.
+   dryRun מחזיר מה היה משתנה ולא כותב. הטקסט המקורי נשמר ליד האירוע, לא על המסך. */
+const MIN_COACH_TOKEN = 24;
+const MAX_COACH_EVENTS = 20;
+const MAX_COACH_TEXT = 2000;
+const MAX_FEED_EVENTS = 120;
+const COACH_TYPES = { training: 1, game: 1, cancel: 1, time: 1, transport: 1 };
+const COACH_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function coachClip_(v, n) {
+  return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+}
+
+function coachTime_(v) {
+  if (v == null || String(v).trim() === '') return '';
+  const t = String(v).trim();
+  if (!HHMM.test(t)) throw fail_('שעה לא תקינה: ' + t, 'bad_time');
+  return t;
+}
+
+function coachDate_(v) {
+  const d = String(v == null ? '' : v).trim();
+  if (!COACH_DATE.test(d)) throw fail_('תאריך חייב להיות YYYY-MM-DD', 'bad_date');
+  const p = d.split('-');
+  const dt = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+  if (dt.getUTCFullYear() !== +p[0] || dt.getUTCMonth() !== +p[1] - 1 || dt.getUTCDate() !== +p[2]) {
+    throw fail_('תאריך לא קיים', 'bad_date');
+  }
+  return d;
+}
+
+function coachWeekday_(iso) {
+  const p = iso.split('-');
+  return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).getUTCDay();
+}
+
+function coachWords_(s) {
+  return String(s || '').replace(/[״"'׳`.`]/g, '').replace(/[-–,]/g, ' ').replace(/\s+/g, ' ').trim().split(' ')
+    .filter((w) => w && w.length > 1 && w !== 'הפועל' && w !== 'מכבי' && w !== 'ביתר');
+}
+
+function coachSameTeam_(a, b) {
+  const A = coachWords_(a), B = coachWords_(b);
+  if (!A.length || !B.length) return false;
+  let n = 0;
+  A.forEach((w) => { if (B.indexOf(w) >= 0) n++; });
+  return n >= 2 && n * 2 >= Math.min(A.length, B.length);
+}
+
+function coachSubject_(ev) {
+  if (ev.type === 'game' || ev.type === 'transport') return 'game';
+  if ((ev.type === 'cancel' || ev.type === 'time') && ev.subject === 'game') return 'game';
+  return 'training';
+}
+
+function coachTransportNote_(ev) {
+  if (ev.notes) return ev.notes;
+  const bits = [];
+  if (ev.depart || ev.from) bits.push(['הסעה', ev.depart, ev.from].filter(Boolean).join(' '));
+  if (ev.cost) bits.push(ev.cost.indexOf('₪') >= 0 ? ev.cost : ev.cost + ' ₪');
+  if (ev.back) bits.push('חזרה ' + ev.back);
+  return bits.join(' · ').slice(0, 300);
+}
+
+function normalizeCoachEvent_(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw fail_('אירוע לא תקין', 'bad_event');
+  const type = String(raw.type || '');
+  if (!COACH_TYPES[type]) throw fail_('סוג לא מוכר: ' + type, 'bad_type');
+  const date = coachDate_(raw.date);
+  let subject = '';
+  if (raw.subject != null && String(raw.subject).trim() !== '') {
+    subject = String(raw.subject).trim();
+    if (subject !== 'training' && subject !== 'game') throw fail_('נושא לא מוכר', 'bad_type');
+  }
+  // Kickoff is a game event. type "time" only moves a training, so a game hour
+  // sent this way must not look like it landed.
+  if (type === 'time' && subject === 'game') throw fail_('שעת משחק נשלחת כסוג game עם time', 'bad_type');
+  const place = raw.place && typeof raw.place === 'object' && !Array.isArray(raw.place) ? raw.place : null;
+  const ev = {
+    type: type, date: date, subject: subject,
+    start: coachTime_(raw.start), end: coachTime_(raw.end), time: coachTime_(raw.time),
+    arrival: coachTime_(raw.arrival), depart: coachTime_(raw.depart), back: coachTime_(raw.back),
+    place: coachClip_(place ? place.name : raw.place, 80),
+    address: coachClip_(place && place.address != null ? place.address : raw.address, 200),
+    from: coachClip_(raw.from, 80), opponent: coachClip_(raw.opponent, 80),
+    kit: coachClip_(raw.kit, 120), notes: coachClip_(raw.notes, 300),
+    cost: coachClip_(raw.cost, 20), text: coachClip_(raw.text, MAX_COACH_TEXT),
+    round: null, home: null, friendly: false,
+  };
+  if (raw.round != null && String(raw.round).trim() !== '') {
+    const r = Number(raw.round);
+    if (!isFinite(r) || r !== Math.floor(r) || r < 1 || r > 40) throw fail_('מחזור לא תקין', 'bad_event');
+    ev.round = r;
+  }
+  if (raw.home === true || raw.home === false) ev.home = raw.home;
+  if (raw.friendly === true) ev.friendly = true;
+  if (type === 'transport') ev.notes = coachTransportNote_(ev);
+  if (type === 'transport' && !ev.notes) throw fail_('אין מה לעדכן בהסעה', 'bad_event');
+  if (type === 'time' && !ev.start && !ev.end) throw fail_('חסרה שעה', 'bad_time');
+  ev.id = coachSubject_(ev) + ':' + date;
+  return ev;
+}
+
+function coachEvents_(req) {
+  let list = req.events;
+  if (list == null && req.type) list = [req];
+  if (!Array.isArray(list) || !list.length) throw fail_('אין אירועים', 'bad_event');
+  if (list.length > MAX_COACH_EVENTS) throw fail_('יותר מדי אירועים', 'too_big');
+  return list.map(normalizeCoachEvent_);
+}
+
+function coachRoutine_(season, date) {
+  const day = String(coachWeekday_(date));
+  const list = season.trainings || [];
+  for (let i = 0; i < list.length; i++) if (list[i] && String(list[i].day) === day) return list[i];
+  return null;
+}
+
+function coachPlayed_(season, f) {
+  if (!f) return false;
+  const key = f.date + '|' + String(f.opponent || '').trim();
+  const matches = season.matches || [];
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    if (!m) continue;
+    if (m.date === f.date) return true;
+    if (m.fixture && (m.fixture.date + '|' + String(m.fixture.opponent || '').trim()) === key) return true;
+  }
+  return false;
+}
+
+function coachFindFixture_(season, id, date, opponent, round, strict) {
+  const fixtures = season.fixtures || [];
+  let i, f;
+  for (i = 0; i < fixtures.length; i++) if (fixtures[i] && fixtures[i].feedId === id) return fixtures[i];
+  for (i = 0; i < fixtures.length; i++) if ((f = fixtures[i]) && f.date === date) return f;
+  if (strict) return null;
+  if (round != null) {
+    for (i = 0; i < fixtures.length; i++) if ((f = fixtures[i]) && f.round === round && !coachPlayed_(season, f)) return f;
+  }
+  if (opponent) {
+    for (i = 0; i < fixtures.length; i++) {
+      f = fixtures[i];
+      if (f && !coachPlayed_(season, f) && coachSameTeam_(opponent, f.opponent)) return f;
+    }
+  }
+  return null;
+}
+
+function coachCleanStored_(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    id: coachClip_(raw.id, 40), subject: raw.subject === 'game' ? 'game' : 'training',
+    date: COACH_DATE.test(String(raw.date || '')) ? String(raw.date) : '',
+    cancelled: raw.cancelled === true,
+    start: HHMM.test(String(raw.start || '')) ? String(raw.start) : '',
+    end: HHMM.test(String(raw.end || '')) ? String(raw.end) : '',
+    time: HHMM.test(String(raw.time || '')) ? String(raw.time) : '',
+    arrival: HHMM.test(String(raw.arrival || '')) ? String(raw.arrival) : '',
+    place: coachClip_(raw.place, 80), address: coachClip_(raw.address, 200),
+    opponent: coachClip_(raw.opponent, 80),
+    round: (isFinite(raw.round) && raw.round === Math.floor(raw.round) && raw.round >= 1 && raw.round <= 40) ? raw.round : null,
+    home: raw.home === true || raw.home === false ? raw.home : null,
+    friendly: raw.friendly === true, kit: coachClip_(raw.kit, 120),
+    notes: coachClip_(raw.notes, 300), text: coachClip_(raw.text, MAX_COACH_TEXT),
+  };
+}
+
+function coachRecord_(prev, ev) {
+  const rec = coachCleanStored_(prev) || {
+    id: ev.id, subject: ev.id.slice(0, ev.id.indexOf(':')), date: ev.date, cancelled: false,
+    start: '', end: '', time: '', arrival: '', place: '', address: '', opponent: '',
+    round: null, home: null, friendly: false, kit: '', notes: '', text: '',
+  };
+  rec.id = ev.id;
+  rec.subject = ev.id.slice(0, ev.id.indexOf(':'));
+  rec.date = ev.date;
+  if (ev.type === 'cancel') { rec.cancelled = true; rec.touchStatus = true; }
+  if (ev.type === 'training' || ev.type === 'time' || ev.type === 'game') rec.cancelled = false;
+  if (ev.type === 'game') rec.reschedule = true;
+  const put = (k) => { if (ev[k]) rec[k] = ev[k]; };
+  if (ev.type === 'training' || ev.type === 'time') { put('start'); put('end'); put('place'); put('address'); put('notes'); }
+  if (ev.type === 'game') {
+    put('time'); put('arrival'); put('place'); put('address'); put('opponent'); put('kit'); put('notes');
+    if (ev.round != null) rec.round = ev.round;
+    if (ev.home === true || ev.home === false) rec.home = ev.home;
+    if (ev.friendly) rec.friendly = true;
+  }
+  if (ev.type === 'cancel') put('notes');
+  if (ev.type === 'transport') { put('notes'); put('arrival'); }
+  if (ev.text) rec.text = ev.text;
+  rec.at = new Date().toISOString();
+  return rec;
+}
+
+function coachChanges_(pairs) {
+  const out = [];
+  pairs.forEach((p) => {
+    const from = p[1] == null ? '' : String(p[1]);
+    const to = p[2] == null ? '' : String(p[2]);
+    if (from !== to) out.push({ field: p[0], from: from, to: to });
+  });
+  return out;
+}
+
+function coachShownTraining_(season, date) {
+  const routine = coachRoutine_(season, date);
+  const c = (season.trainingChanges || []).filter((x) => x && x.date === date)[0];
+  if (!routine && !c) return null;
+  if (c && c.cancelled === true) return { cancelled: true, start: '', end: '', place: '', note: c.note || '' };
+  return {
+    cancelled: false,
+    start: (c && c.start) || (routine && routine.start) || '',
+    end: (c && c.end) || (routine && routine.end) || '',
+    place: (c && c.venue && c.venue.name) || (routine && routine.venue && routine.venue.name) || '',
+    note: (c && c.note) || '',
+  };
+}
+
+function coachDiffTraining_(before, after) {
+  if (!before && !after) return { action: 'unchanged', changes: [] };
+  const b = before || { cancelled: false, start: '', end: '', place: '', note: '' };
+  const a = after || { cancelled: false, start: '', end: '', place: '', note: '' };
+  let changes;
+  if (a.cancelled && !b.cancelled) {
+    changes = [{ field: 'מצב', from: before ? 'מתקיים' : '', to: 'בוטל' }];
+    if ((b.note || '') !== (a.note || '')) changes.push({ field: 'הערה', from: b.note || '', to: a.note || '' });
+  } else {
+    changes = coachChanges_([
+      ['מצב', before ? (b.cancelled ? 'בוטל' : 'מתקיים') : '', a.cancelled ? 'בוטל' : 'מתקיים'],
+      ['שעה', b.start, a.start], ['עד', b.end, a.end], ['מגרש', b.place, a.place], ['הערה', b.note, a.note],
+    ]);
+  }
+  if (!changes.length) return { action: 'unchanged', changes: [] };
+  if (!before) return { action: 'create', changes: changes };
+  if (a.cancelled && !b.cancelled) return { action: 'cancel', changes: changes };
+  return { action: 'update', changes: changes };
+}
+
+function coachProjectTraining_(season, rec) {
+  const before = coachShownTraining_(season, rec.date);
+  const routine = coachRoutine_(season, rec.date);
+  const prev = (season.trainingChanges || []).filter((x) => x && x.date === rec.date)[0];
+  const list = (season.trainingChanges || []).filter((x) => x && x.date !== rec.date);
+  const rStart = (routine && routine.start) || '';
+  const rEnd = (routine && routine.end) || '';
+  const rPlace = (routine && routine.venue && routine.venue.name) || '';
+  const rAddr = (routine && routine.venue && routine.venue.address) || '';
+  const samePlace = (rec.place || '') === rPlace && (rec.address || '') === rAddr;
+  const note = rec.notes || '';
+  const backToRoutine = !rec.cancelled && !note && (rec.start || '') === rStart && (rec.end || '') === rEnd && samePlace && !!routine;
+  if (!routine && !rec.cancelled && !rec.start && !prev) throw fail_('אין אימון בתאריך הזה', 'no_event');
+  if (backToRoutine) season.trainingChanges = list;
+  else {
+    list.push({
+      date: rec.date, cancelled: rec.cancelled === true,
+      start: rec.cancelled ? '' : ((rec.start || '') === rStart ? '' : (rec.start || '')),
+      end: rec.cancelled ? '' : ((rec.end || '') === rEnd ? '' : (rec.end || '')),
+      venue: (rec.cancelled || samePlace) ? { name: '', address: '', waze: '' } : { name: rec.place || '', address: rec.address || '', waze: '' },
+      note: note, via: 'coach', feedId: rec.id,
+    });
+    season.trainingChanges = list;
+  }
+  return coachDiffTraining_(before, coachShownTraining_(season, rec.date));
+}
+
+function coachShownGame_(f) {
+  if (!f) return null;
+  return {
+    date: f.date || '', time: f.time || '', arrival: f.arrival || '', opponent: f.opponent || '',
+    place: (f.venue && f.venue.name) || '', address: (f.venue && f.venue.address) || '',
+    kit: f.kit || '', note: f.note || '',
+    home: f.home === false ? 'חוץ' : 'בית',
+    round: f.round == null ? '' : String(f.round),
+    status: f.status === 'cancelled' ? 'בוטל' : f.status === 'postponed' ? 'נדחה' : 'מתקיים',
+  };
+}
+
+function coachDiffGame_(before, after) {
+  const fields = ['תאריך', 'שעה', 'התכנסות', 'יריבה', 'מגרש', 'כתובת', 'תלבושת', 'הערה', 'בית/חוץ', 'מחזור', 'מצב'];
+  const keys = ['date', 'time', 'arrival', 'opponent', 'place', 'address', 'kit', 'note', 'home', 'round', 'status'];
+  if (!before && !after) return { action: 'unchanged', changes: [] };
+  const b = before || {};
+  const a = after || {};
+  const changes = coachChanges_(fields.map((name, i) => [name, b[keys[i]] || '', a[keys[i]] || '']));
+  if (!changes.length) return { action: 'unchanged', changes: [] };
+  if (!before) return { action: 'create', changes: changes };
+  if (a.status === 'בוטל' && b.status !== 'בוטל') return { action: 'cancel', changes: changes.filter((c) => c.field === 'מצב' || c.field === 'הערה') };
+  return { action: 'update', changes: changes };
+}
+
+function coachProjectGame_(season, rec) {
+  if (!season.fixtures) season.fixtures = [];
+  const loose = rec.reschedule === true;
+  const found = coachFindFixture_(season, rec.id, rec.date, loose ? rec.opponent : '', loose ? rec.round : null, !loose);
+  if (found && coachPlayed_(season, found)) throw fail_('המשחק כבר שוחק', 'played');
+  if (!found && !rec.opponent) throw fail_('חסרה יריבה', 'bad_event');
+  const before = coachShownGame_(found);
+  let f = found;
+  if (!f) {
+    f = {
+      date: rec.date, time: rec.time || '', opponent: rec.opponent, home: rec.home !== false,
+      round: rec.round, venue: { name: rec.place || '', address: rec.address || '', waze: '' },
+      arrival: rec.arrival || '', kit: rec.kit || '', note: rec.notes || '', via: 'coach', feedId: rec.id,
+    };
+    if (rec.friendly) f.friendly = true;
+    if (rec.cancelled) f.status = 'cancelled';
+    season.fixtures.push(f);
+  } else {
+    const oldAddr = (f.venue && f.venue.address) || '';
+    if (rec.reschedule) {
+      f.date = rec.date;
+      if (f.tbd === true) delete f.tbd;
+      if (!rec.cancelled && (f.status === 'cancelled' || f.status === 'postponed')) delete f.status;
+    }
+    if (rec.touchStatus && rec.cancelled) f.status = 'cancelled';
+    if (rec.time) f.time = rec.time;
+    if (rec.arrival) f.arrival = rec.arrival;
+    if (rec.opponent) f.opponent = rec.opponent;
+    if (rec.home === true || rec.home === false) f.home = rec.home;
+    if (rec.round != null) f.round = rec.round;
+    if (rec.kit) f.kit = rec.kit;
+    if (rec.notes) f.note = rec.notes;
+    if (rec.friendly) f.friendly = true;
+    f.venue = { name: (f.venue && f.venue.name) || '', address: oldAddr, waze: (f.venue && f.venue.waze) || '' };
+    if (rec.place) f.venue.name = rec.place;
+    if (rec.address && rec.address !== oldAddr) { f.venue.address = rec.address; f.venue.waze = ''; }
+    else if (rec.address) f.venue.address = rec.address;
+    f.via = 'coach';
+    f.feedId = rec.id;
+  }
+  return coachDiffGame_(before, coachShownGame_(f));
+}
+
+function coachTrimFeed_(feed) {
+  const ids = Object.keys(feed.events || {});
+  if (ids.length <= MAX_FEED_EVENTS) return;
+  ids.sort((a, b) => String(feed.events[a].date || '').localeCompare(String(feed.events[b].date || '')));
+  ids.slice(0, ids.length - MAX_FEED_EVENTS).forEach((id) => { delete feed.events[id]; });
+}
+
+function applyCoachEvent_(season, feed, ev) {
+  const subject = ev.id.slice(0, ev.id.indexOf(':'));
+  let prev = feed.events[ev.id] ? coachCleanStored_(feed.events[ev.id]) : null;
+  if (subject === 'training' && !prev && (ev.type === 'time' || ev.type === 'cancel' || ev.type === 'training')) {
+    const routine = coachRoutine_(season, ev.date);
+    const existing = (season.trainingChanges || []).filter((x) => x && x.date === ev.date)[0];
+    if ((ev.type === 'time' || ev.type === 'cancel') && !routine && !existing) throw fail_('אין אימון בתאריך הזה', 'no_event');
+    if (ev.type === 'training' && !ev.start && !routine && !existing) throw fail_('חסרה שעה', 'bad_time');
+    prev = {
+      id: ev.id, subject: 'training', date: ev.date, cancelled: !!(existing && existing.cancelled),
+      start: (existing && existing.start) || (routine && routine.start) || '',
+      end: (existing && existing.end) || (routine && routine.end) || '',
+      place: (existing && existing.venue && existing.venue.name) || (routine && routine.venue && routine.venue.name) || '',
+      address: (existing && existing.venue && existing.venue.address) || (routine && routine.venue && routine.venue.address) || '',
+      notes: (existing && existing.note) || '',
+      time: '', arrival: '', opponent: '', round: null, home: null, friendly: false, kit: '', text: '',
+    };
+  }
+  if (subject === 'game' && ev.type !== 'game') {
+    const found = coachFindFixture_(season, ev.id, ev.date, '', null, true);
+    if (!found) throw fail_('אין משחק בתאריך הזה', 'no_event');
+    if (coachPlayed_(season, found)) throw fail_('המשחק כבר שוחק', 'played');
+    if (!prev) {
+      prev = {
+        id: ev.id, subject: 'game', date: found.date, cancelled: found.status === 'cancelled',
+        time: found.time || '', arrival: found.arrival || '',
+        place: (found.venue && found.venue.name) || '', address: (found.venue && found.venue.address) || '',
+        opponent: found.opponent || '', round: found.round != null ? found.round : null,
+        home: found.home === false ? false : true, friendly: found.friendly === true,
+        kit: found.kit || '', notes: found.note || '', text: '', start: '', end: '',
+      };
+    }
+  }
+  if (subject === 'game' && ev.type === 'game' && !prev && !ev.opponent && !coachFindFixture_(season, ev.id, ev.date, '', ev.round)) {
+    throw fail_('חסרה יריבה', 'bad_event');
+  }
+  const rec = coachRecord_(prev, ev);
+  feed.events[ev.id] = rec;
+  const diff = subject === 'game' ? coachProjectGame_(season, rec) : coachProjectTraining_(season, rec);
+  return { id: ev.id, type: ev.type, date: ev.date, action: diff.action, changes: diff.changes };
+}
+
+function pushCoach_(req) {
+  const token = PropertiesService.getScriptProperties().getProperty('COACH_TOKEN') || '';
+  if (token.length < MIN_COACH_TOKEN || !sameString_(String(req.token || ''), token)) throw fail_('סיסמה שגויה', 'bad_token');
+  const events = coachEvents_(req);
+  const dry = req.dryRun === true;
+  return withLock_(() => {
+    const current = readJson_(SEASON_FILE, null) || { version: 0, season: {} };
+    const season = JSON.parse(JSON.stringify(current.season || {}));
+    if (!Array.isArray(season.fixtures)) season.fixtures = [];
+    if (!Array.isArray(season.trainingChanges)) season.trainingChanges = [];
+    if (!Array.isArray(season.trainings)) season.trainings = [];
+    const stored = readJson_(FEED_FILE, null);
+    const feed = { events: {} };
+    if (stored && stored.events && typeof stored.events === 'object' && !Array.isArray(stored.events)) {
+      Object.keys(stored.events).forEach((id) => {
+        const clean = coachCleanStored_(stored.events[id]);
+        if (clean && clean.date) feed.events[id] = clean;
+      });
+    }
+    const report = [];
+    for (let i = 0; i < events.length; i++) report.push(applyCoachEvent_(season, feed, events[i]));
+    const changed = report.some((r) => r.action !== 'unchanged');
+    let version = null;
+    if (!dry && changed) {
+      if (JSON.stringify(season).length > MAX_SEASON_BYTES) throw fail_('נתוני העונה גדולים מדי', 'too_big');
+      coachTrimFeed_(feed);
+      const next = { version: Number(current.version || 0) + 1, updatedAt: new Date().toISOString(), season: season };
+      writeJson_(SEASON_FILE, next);
+      writeJson_(FEED_FILE, feed);
+      version = next.version;
+    }
+    return { dryRun: dry, saved: !dry && changed, version: version, events: report };
+  });
+}
+
 /* ---------- תמונות לסרטונים ----------
    הדפוס מ-nines: הגשר מוצא תמונה לקישור ושומר אותה בתיקייה posters בדרייב,
    וכל מכשיר מאושר מקבל אותה דרכו. השרת אינו דפדפן — UrlFetchApp אינו כפוף
@@ -1183,7 +1609,14 @@ function setTrainingChange_(req) {
   return withLock_(() => {
     const current = readJson_(SEASON_FILE, null) || { version: 0, season: {} };
     const season = current.season || {};
+    const prev = (Array.isArray(season.trainingChanges) ? season.trainingChanges : []).find((x) => x && x.date === date);
     const list = (Array.isArray(season.trainingChanges) ? season.trainingChanges : []).filter((x) => x && x.date !== date);
+    // A note the feed wrote (חולצות, טרנינג) stays when the coach only moves the hour.
+    if (entry && prev && prev.note && !entry.note) entry.note = String(prev.note).slice(0, 300);
+    if (entry && prev && prev.via === 'coach') {
+      entry.via = 'coach';
+      if (prev.feedId) entry.feedId = prev.feedId;
+    }
     if (entry) list.push(entry);
     season.trainingChanges = list;
     if (JSON.stringify(season).length > MAX_SEASON_BYTES) throw fail_('נתוני העונה גדולים מדי', 'too_big');

@@ -252,7 +252,7 @@ export function fixtureAsNext(f) {
     opponent: f.opponent, home: f.home !== false, round: f.round ?? null, friendly: f.friendly === true,
     kickoff: israelIso(f.date, time), timeTbd: !f.time, ...(isTbd(f) ? { dateTbd: true } : {}),
     venue: { name: f.venue?.name || '', address: f.venue?.address || '', waze: f.venue?.waze || '' },
-    arrival: f.arrival || '', kit: f.kit || '', fromFixtures: true,
+    arrival: f.arrival || '', kit: f.kit || '', note: f.note || '', fromFixtures: true,
   };
 }
 

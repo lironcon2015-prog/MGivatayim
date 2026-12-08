@@ -1181,4 +1181,108 @@ console.log('gallery:');
   });
 }
 
+{
+  // Coach messages, the way Instinct sends them: one token, absolute dates,
+  // a stable id, a dry run that writes nothing.
+  const C = createBridge({ adminCode: ADMIN });
+  const TOKEN = 'C'.repeat(40);
+  const season = () => JSON.parse(C.driveFile('season.json'));
+  const send = (body) => C.post(Object.assign({ action: 'pushCoach', token: TOKEN }, body));
+  C.post({
+    action: 'putSeason', adminCode: ADMIN, baseVersion: 0,
+    season: {
+      team: { name: 'מכבי גבעתיים' },
+      trainings: [
+        { day: '0', start: '14:45', end: '', venue: { name: 'בית שרת', address: '' } },
+        { day: '2', start: '18:30', end: '', venue: { name: 'כפר המכביה', address: '' } },
+        { day: '5', start: '14:00', end: '', venue: { name: 'בית שרת', address: '' } },
+      ],
+      trainingChanges: [],
+      fixtures: [{ date: '2026-12-10', time: '', opponent: 'מ.כ קרית אונו', home: false, round: 5, venue: { name: '', address: '' }, arrival: '', kit: '' }],
+      matches: [],
+    },
+  });
+
+  test('the coach feed needs its own long secret, not the admin code and not the league token', () => {
+    const ev = { type: 'time', date: '2026-12-08', start: '17:30', end: '19:00' };
+    assert.equal(err(C.post({ action: 'pushCoach', events: [ev] })), 'bad_token', 'no secret set');
+    C.setProp('COACH_TOKEN', 'short'); C.clearCache();
+    assert.equal(err(send({ events: [ev] })), 'bad_token', 'a short secret is no secret');
+    C.setProp('COACH_TOKEN', TOKEN); C.clearCache();
+    assert.equal(err(C.post({ action: 'pushCoach', token: 'L'.repeat(40), events: [ev] })), 'bad_token');
+    assert.equal(err(C.post({ action: 'pushCoach', token: ADMIN, events: [ev] })), 'bad_token', 'the admin code is not this token');
+    assert.equal(err(send({ events: [{ type: 'time', date: 'יום שלישי', start: '17:30' }] })), 'bad_date');
+    assert.equal(err(send({ events: [{ type: 'time', date: '10.12.2026', start: '17:30' }] })), 'bad_date');
+    assert.equal(err(send({ events: [{ type: 'parade', date: '2026-12-08' }] })), 'bad_type');
+    assert.equal(err(send({ events: [{ type: 'time', subject: 'game', date: '2026-12-10', time: '17:15' }] })), 'bad_type', 'a kickoff is type game');
+    assert.equal(season().version, 1, 'a refusal wrote nothing');
+  });
+
+  test('a dry run says what would change and does not save; the same training is one id', () => {
+    const preview = send({
+      dryRun: true,
+      events: [
+        { type: 'training', date: '2026-12-06', start: '14:45', place: 'בית שרת', text: 'יום א אימון בשעה 14:45 בית שרת' },
+        { type: 'time', date: '2026-12-08', start: '17:30', end: '19:00', notes: 'מי שמגיע בלי טרנינג ארוך לא יורשה להתאמן', text: 'האימון היום הוקדם' },
+      ],
+    });
+    assert.equal(preview.ok, true, preview.error);
+    assert.equal(preview.result.dryRun, true);
+    assert.equal(preview.result.saved, false);
+    assert.equal(preview.result.version, null);
+    const byId = Object.fromEntries(preview.result.events.map((e) => [e.id, e]));
+    assert.equal(byId['training:2026-12-06'].action, 'unchanged', 'the routine already says Sunday 14:45');
+    assert.equal(byId['training:2026-12-08'].action, 'update');
+    assert.deepEqual(byId['training:2026-12-08'].changes.find((c) => c.field === 'שעה'), { field: 'שעה', from: '18:30', to: '17:30' });
+    assert.equal(season().version, 1, 'dry run wrote nothing');
+    assert.equal(C.driveFile('coach-feed.json'), null);
+  });
+
+  test('saving updates the season once, a repeat is unchanged, cancel and transport hit the same event', () => {
+    const moved = send({ events: [{ type: 'time', date: '2026-12-08', start: '17:30', end: '19:00', notes: 'טרנינג ארוך', text: 'הוקדם' }] });
+    assert.equal(moved.result.saved, true);
+    assert.equal(moved.result.events[0].id, 'training:2026-12-08');
+    assert.equal(moved.result.events[0].action, 'update');
+    assert.equal(season().version, 2);
+    const again = send({ events: [{ type: 'time', date: '2026-12-08', start: '17:30', end: '19:00' }] });
+    assert.equal(again.result.events[0].action, 'unchanged');
+    assert.equal(again.result.saved, false);
+    assert.equal(season().version, 2, 'an unchanged send does not bump the version');
+    const off = send({ events: [{ type: 'cancel', date: '2026-12-08', notes: 'בוטל בגלל מזג האוויר', text: 'האימון היום בוטל' }] });
+    assert.equal(off.result.events[0].id, 'training:2026-12-08');
+    assert.equal(off.result.events[0].action, 'cancel');
+    const change = season().season.trainingChanges.find((c) => c.date === '2026-12-08');
+    assert.equal(change.cancelled, true);
+    assert.equal(change.note, 'בוטל בגלל מזג האוויר');
+    assert.equal(change.via, 'coach');
+    const game = send({
+      events: [{
+        type: 'game', date: '2026-12-10', round: 5, opponent: 'מ.כ קרית אונו', home: false,
+        arrival: '16:15', time: '17:00', place: 'מגרש קפלן', address: 'מגרש קפלן קרית אונו',
+        kit: 'חולצה לבנה, בתיק חולצה צהובה, טרנינג ארוך', text: 'משחק ליגה',
+      }],
+    });
+    assert.equal(game.result.events[0].id, 'game:2026-12-10');
+    assert.equal(game.result.events[0].action, 'update');
+    const ride = send({
+      events: [{ type: 'transport', date: '2026-12-10', depart: '15:45', from: 'קניון גבעתיים', cost: '30', back: '19:15', text: 'הסעה' }],
+    });
+    assert.equal(ride.result.events[0].id, 'game:2026-12-10', 'a ride updates the game, it does not add a second one');
+    const row = season().season.fixtures.find((f) => f.date === '2026-12-10');
+    assert.equal(row.time, '17:00', 'the ride left the kickoff');
+    assert.equal(row.arrival, '16:15');
+    assert.equal(row.kit, 'חולצה לבנה, בתיק חולצה צהובה, טרנינג ארוך');
+    assert.equal(row.venue.name, 'מגרש קפלן');
+    assert.equal(row.note, 'הסעה 15:45 קניון גבעתיים · 30 ₪ · חזרה 19:15');
+    assert.equal(season().season.fixtures.length, 1);
+    const kick = send({ events: [{ type: 'game', date: '2026-12-10', time: '17:15', text: 'תחילת משחק 17:15' }] });
+    assert.equal(kick.result.events[0].action, 'update');
+    assert.equal(season().season.fixtures.find((f) => f.feedId === 'game:2026-12-10').time, '17:15');
+    assert.equal(season().season.fixtures.find((f) => f.feedId === 'game:2026-12-10').note, row.note, 'a new kickoff kept the ride');
+    const feed = JSON.parse(C.driveFile('coach-feed.json'));
+    assert.ok(feed.events['game:2026-12-10'].text, 'the original text is kept beside the event');
+    assert.equal(err(send({ events: [{ type: 'transport', date: '2026-12-11', depart: '15:00', from: 'בית' }] })), 'no_event');
+  });
+}
+
 console.log(`\nbridge: ${passed} passed`);

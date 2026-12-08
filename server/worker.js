@@ -10,6 +10,7 @@
 //   GET  /live          live match updates over a WebSocket (see LIVE below)
 //   POST /admin/<op>    the move from Drive, backups (admin code; see ADMIN)
 //   POST /league        the daily league file (Bearer LEAGUE_TOKEN; see LEAGUE)
+//   POST /coach         coach messages as structured events (Bearer COACH_TOKEN)
 //
 // Settings (Cloudflare → Worker → Settings → Variables and Secrets):
 //   ADMIN_CODE, CLOUDINARY_CLOUD, CLOUDINARY_KEY, CLOUDINARY_SECRET,
@@ -18,6 +19,7 @@
 //   sends the access mail and reads Drive thumbnails (it runs as the owner).
 //   ALLOW_IMPORT=1 — only while moving from Drive; remove it after.
 //   LEAGUE_TOKEN — the secret the daily league sender holds (24+ characters).
+//   COACH_TOKEN — the secret for coach-message events (24+ characters). Not LEAGUE_TOKEN.
 import { DurableObject } from 'cloudflare:workers';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -33,8 +35,9 @@ const CORS = {
 const MAX_BODY = 4 * 1024 * 1024;      // a logo is ~270KB of base64, a season 400K characters
 const MAX_FETCH = 6 * 1024 * 1024;     // a page or an image the bridge reads
 const FETCH_MS = 15000;
-const PROP_KEYS = ['ADMIN_CODE', 'NOTIFY_EMAIL', 'CLOUDINARY_CLOUD', 'CLOUDINARY_KEY', 'CLOUDINARY_SECRET', 'OWNER_EMAIL', 'LEAGUE_TOKEN'];
+const PROP_KEYS = ['ADMIN_CODE', 'NOTIFY_EMAIL', 'CLOUDINARY_CLOUD', 'CLOUDINARY_KEY', 'CLOUDINARY_SECRET', 'OWNER_EMAIL', 'LEAGUE_TOKEN', 'COACH_TOKEN'];
 const MAX_LEAGUE = 200 * 1024;          // the league file is ~10KB
+const MAX_COACH = 64 * 1024;            // a batch of coach events
 const MAX_SOCKETS = 300;
 const HELLO_MS = 10000;                 // a socket that has not said who it is by then is closed
 const BYE = ['not_approved', 'bad_code', 'bad_device'];
@@ -160,6 +163,7 @@ export class Team extends DurableObject {
     const url = new URL(request.url);
     if (url.pathname === '/live') return this.liveSocket(request);
     if (url.pathname === '/league') return this.league(request);
+    if (url.pathname === '/coach') return this.coach(request);
     if (request.method === 'GET') return json({ ok: true, result: { service: 'mgivatayim-bridge', server: 'cloudflare' } });
     if (request.method !== 'POST') return fail('שיטה לא נתמכת', 'method', 405);
     const len = Number(request.headers.get('content-length') || 0);
@@ -213,6 +217,36 @@ export class Team extends DurableObject {
     if (out.ok) return plain('ok', 200);
     const status = { bad_token: 401, too_big: 413, bad_league: 400 }[out.code] || 500;
     return plain(out.error || out.code || 'error', status);
+  }
+
+  /* ---------- COACH: structured events from the coach's messages ----------
+     POST /coach, Authorization: Bearer <COACH_TOKEN>, a JSON body.
+     The token can do nothing else. dryRun reports the diff and writes nothing.
+     200 saved or previewed, 401 wrong secret, 400 a bad event (the reason in
+     the body), 413 too big, 405 not POST. */
+  async coach(request) {
+    if (request.method !== 'POST') return json({ ok: false, error: 'POST only', code: 'method' }, 405);
+    const auth = /^Bearer\s+(\S+)\s*$/i.exec(request.headers.get('authorization') || '');
+    if (!auth) return json({ ok: false, error: 'missing secret', code: 'bad_token' }, 401);
+    if (Number(request.headers.get('content-length') || 0) > MAX_COACH) return json({ ok: false, error: 'too big', code: 'too_big' }, 413);
+    const text = await request.text();
+    if (text.length > MAX_COACH) return json({ ok: false, error: 'too big', code: 'too_big' }, 413);
+    let body;
+    try { body = JSON.parse(text || '{}'); } catch { return json({ ok: false, error: 'JSON לא תקין', code: 'bad_json' }, 400); }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error: 'JSON לא תקין', code: 'bad_json' }, 400);
+    const events = Array.isArray(body.events) ? body.events : (body.type ? [body] : null);
+    let done;
+    try {
+      done = await this.gas.handle(JSON.stringify({ action: 'pushCoach', token: auth[1], dryRun: body.dryRun === true, events: events }));
+    } catch (e) {
+      return json({ ok: false, error: 'server error', code: 'server' }, 500);
+    }
+    this.commit(done);
+    let out;
+    try { out = JSON.parse(done.text); } catch { return json({ ok: false, error: 'server error', code: 'server' }, 500); }
+    if (out.ok) return json(Object.assign({ ok: true }, out.result), 200);
+    const status = out.code === 'bad_token' ? 401 : out.code === 'too_big' ? 413 : 400;
+    return json({ ok: false, error: out.error, code: out.code }, status);
   }
 
   /* ---------- ADMIN: the move from Drive, and backups ----------

@@ -60,6 +60,7 @@ function nextMatchCard(s) {
       <span><b>${place}</b>${nm.venue?.name && nm.venue?.address ? ` <span class="sub">· ${esc(nm.venue.address)}</span>` : ''}</span>
     </div>
     ${chips ? `<div class="meta-chips">${chips}</div>` : ''}
+    ${nm.note ? `<p class="note">${esc(nm.note)}</p>` : ''}
     ${s.isPlayer ? awayHtml(s, nm.kickoff.slice(0, 10))
       : waze ? `<a class="btn" href="${esc(waze)}" target="_blank" rel="noopener noreferrer">${icon('nav')} ניווט אל המגרש ב-Waze</a>` : ''}
   </div>`;
@@ -181,6 +182,9 @@ function gameSheet(g, s) {
       <div class="tbd-opp">${plaque(opponentLogo(s, g.opponent), g.opponent, 'big')}<div><b>${esc(g.opponent)}</b><span class="tbd-sub">${esc(head)}</span></div></div>
       <div class="meta-row">${icon('calendar')}${when}</div>
       ${place ? `<div class="meta-row">${icon('pin')}<span><b>${esc(place)}</b>${g.venue.name && g.venue.address ? ` <span class="sub">· ${esc(g.venue.address)}</span>` : ''}</span></div>` : ''}
+      ${g.arrival ? `<div class="meta-row">${icon('clock')}<span>התכנסות <b class="num">${esc(g.arrival)}</b></span></div>` : ''}
+      ${g.kit ? `<div class="meta-row">${icon('shirt')}<span>${esc(g.kit)}</span></div>` : ''}
+      ${g.note ? `<p class="note">${esc(g.note)}</p>` : ''}
       ${waze && !g.tbd ? `<a class="btn" href="${esc(waze)}" target="_blank" rel="noopener noreferrer">${icon('nav')} ניווט אל המגרש ב-Waze</a>` : ''}
       ${g.tbd ? '<p class="note">המשחק ייקבע לאחד מימי השבוע. כשהיום והשעה ייקבעו הם יופיעו כאן ובכרטיס המשחק הבא, ותתחיל הספירה לאחור.</p>' : ''}
     </div>`,
@@ -215,6 +219,7 @@ function trainingSheet(t, s) {
         `<dt>${k}</dt><dd${num ? ' class="num"' : ''}><s${num ? ' dir="ltr"' : ''}>${esc(from || '—')}</s> <b${num ? ' dir="ltr"' : ''}>${esc(to || '—')}</b></dd>`).join('')}</dl>` : ''}
       ${was.some(([k]) => k === 'שעה') ? '' : `<div class="meta-row">${icon('clock')}<span class="num" dir="ltr"><b>${esc(hours)}</b></span></div>`}
       ${place ? `<div class="meta-row">${icon('pin')}<span><b>${esc(place)}</b>${t.venue.name && t.venue.address ? ` <span class="sub">· ${esc(t.venue.address)}</span>` : ''}</span></div>` : ''}
+      ${t.note ? `<p class="note">${esc(t.note)}</p>` : ''}
       ${waze && !cancelled ? `<a class="btn" href="${esc(waze)}" target="_blank" rel="noopener noreferrer">${icon('nav')} ניווט אל המגרש ב-Waze</a>` : ''}
       ${s.canEditTrainings ? `<button type="button" class="btn secondary" data-tr-edit>${icon('edit')} שינוי באימון הזה</button>` : ''}
     </div>`,

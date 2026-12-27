@@ -6,7 +6,7 @@ import { sectionHead, foldRows, oppLogo, crestImg, scoreEl } from '../components
 import { icon } from '../icons.js';
 import { openSheet } from '../ui/sheet.js';
 import { opponentLogo } from '../season.js';
-import { shortTeam, teamView, leagueTeamFor, opponentNames, resultLetter, lastRound, mismatchKey } from '../league.js';
+import { shortTeam, teamView, leagueTeamFor, opponentNames, resultLetter, lastRound, mismatchKey, ourRows } from '../league.js';
 import { todayInIsrael } from '../fixtures.js';
 
 // Our opponent's name for a league team (to find its crest), or null.
@@ -102,14 +102,13 @@ function gameRow(s, team, g, { round = true } = {}) {
 // Our game with them, from our side: the result, or when it is still ahead —
 // the date on our own schedule where we have it (the league's is the round's
 // Saturday for our age group), else the league's.
-function vsUsHtml(s, team, v) {
+function vsUsHtml(s, team, v, ours) {
   const lg = s.league;
   const rd = v.round != null ? `מחזור <span class="num">${v.round}</span>` : '';
   if (v.played) {
     const us = { ...v, home: !v.home, gf: v.ga, ga: v.gf, opp: team, res: v.res === 'W' ? 'L' : v.res === 'L' ? 'W' : 'D' };
     return `<div class="lg-vs played"><span class="lg-vs-k">מולנו${rd ? ` · ${rd}` : ''}</span>${gameRow(s, lg.team, us, { round: false })}</div>`;
   }
-  const ours = (s.schedule || []).find((f) => leagueTeamFor(s, f.opponent) === team);
   const date = ours && !ours.tbd ? `${esc(shortDate(ours.date))}${ours.time ? ` · <span class="num">${esc(ours.time)}</span>` : ''}`
     : ours?.tbd ? `השבוע של ${esc(shortDate(ours.date))}` : `${esc(shortDate(v.date))}${v.time ? ` · <span class="num">${esc(v.time)}</span>` : ''}`;
   return `<div class="lg-vs"><span class="lg-vs-k">מולנו</span><span class="lg-vs-v">${[rd, `<span class="num">${date}</span>`, v.home ? 'חוץ' : 'בית'].filter(Boolean).join(' · ')}</span></div>`;
@@ -120,6 +119,8 @@ export function openTeamSheet(s, team) {
   const v = teamView(lg, team);
   if (!v) return;
   const r = v.row;
+  const ahead = v.vsUs.filter((g) => !g.played);
+  const rows = ourRows(s, team, ahead);
   const name = v.us ? s.team.name || shortTeam(team) : shortTeam(team);
   const tiles = [[r.w, 'ניצחונות'], [r.d, 'תיקו'], [r.l, 'הפסדים'], [r.gf, 'זכות'], [r.ga, 'חובה']]
     .map(([n, l]) => `<div class="lg-tile"><b class="num">${n}</b><span>${l}</span></div>`).join('');
@@ -127,7 +128,7 @@ export function openTeamSheet(s, team) {
     <div class="lg-sheet-head">${crest(s, team, 'big')}<div><h3>${esc(name)}</h3>
       <p>מקום <span class="num">${r.pos}</span> מתוך <span class="num">${lg.table.length}</span> · <span class="num">${r.pts}</span> נק׳ · <span class="num">${r.p}</span> משחקים</p></div></div>
     <div class="lg-tiles">${tiles}</div>
-    ${v.vsUs.map((g) => vsUsHtml(s, team, g)).join('')}
+    ${v.vsUs.map((g) => vsUsHtml(s, team, g, rows[ahead.indexOf(g)])).join('')}
     <h4 class="lg-sub">${v.played.length ? 'התוצאות' : 'עוד לא שיחקו'}</h4>
     ${v.played.length ? `<div class="lg-games" data-lg-games>${v.played.map((g) => gameRow(s, team, g)).join('')}</div>` : ''}
     ${updatedHtml(lg)}`;

@@ -127,6 +127,27 @@ export function teamView(lg, team) {
   return { row, us: team === lg.team, played, ahead, vsUs: team === lg.team ? [] : games.filter((g) => g.opp === lg.team).sort((a, b) => a.date.localeCompare(b.date)) };
 }
 
+// The rows on our own schedule for our games ahead with one team, each game its
+// own row (two rounds with every team: taking the first row for both showed
+// one date twice). The pair with the same round first, then the same side
+// (home once, away once; rounds move), then the nearest date. No row left for
+// a game: null, and the league's date stands.
+export function ourRows(s, team, games) {
+  const rows = (s.schedule || []).filter((f) => leagueTeamFor(s, f.opponent) === team);
+  const pairs = games.flatMap((g, i) => rows.map((f, j) => ({
+    i, j,
+    fit: (f.round != null && g.round != null && Number(f.round) === Number(g.round) ? 2 : 0) + (!!f.home === !g.home ? 1 : 0),
+    days: Math.abs(Date.parse(f.date) - Date.parse(g.date)) || 0,
+  }))).sort((a, b) => b.fit - a.fit || a.days - b.days);
+  const out = games.map(() => null), taken = new Set();
+  for (const { i, j } of pairs) {
+    if (out[i] || taken.has(j)) continue;
+    out[i] = rows[j];
+    taken.add(j);
+  }
+  return out;
+}
+
 // The round the table stands after: the highest round with a result.
 export function lastRound(lg) {
   return lg?.games.reduce((m, g) => (g.hg != null && g.round > m ? g.round : m), 0) || null;

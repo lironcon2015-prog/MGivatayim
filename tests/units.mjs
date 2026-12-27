@@ -1066,6 +1066,20 @@ await test('league: a team\'s games from its own side, newest first, and its gam
   assert.equal(resultLetter('W') + resultLetter('D') + resultLetter('L'), 'נתה');
 });
 
+await test('league: two rounds with one team — each game with its own row of our schedule', async () => {
+  const { ourRows } = await import('../src/league.js');
+  const s = { league: { team: 'מכבי גבעתיים', table: [{ team: 'מכבי גבעתיים' }, { team: 'מ.ס בני יפו אורתודוכסים' }, { team: 'שמשון ת"א' }] } };
+  const row = (round, date, home, opponent = 'בני יפו אורתודוקסים') => ({ round, date, home, opponent });
+  // The league's side is the opponent's: home:false is our home game.
+  const games = [{ round: 9, date: '2027-01-16', home: false }, { round: 22, date: '2027-05-22', home: true }];
+  const dates = (schedule, g = games) => ourRows({ ...s, schedule }, 'מ.ס בני יפו אורתודוכסים', g).map((f) => f?.date ?? null);
+  assert.deepEqual(dates([row(9, '2027-01-13', true), row(15, '2027-03-01', true, 'שמשון תל אביב'), row(22, '2027-05-19', false)]), ['2027-01-13', '2027-05-19']);
+  assert.deepEqual(dates([row(10, '2027-01-20', false), row(21, '2027-05-12', true)]), ['2027-05-12', '2027-01-20'], 'rounds moved: by side');
+  assert.deepEqual(dates([row(null, '2027-01-13', true), row(null, '2027-05-19', true)]), ['2027-01-13', '2027-05-19'], 'no rounds, one side: by date');
+  assert.deepEqual(dates([row(9, '2027-01-13', true)]), ['2027-01-13', null], 'one row is one game, not both');
+  assert.deepEqual(dates([row(22, '2027-05-19', false)]), [null, '2027-05-19']);
+});
+
 await test('league: our result moves the table at once; the file wins, and a different result is a mismatch', async () => {
   const { withOurResults, mismatchKey } = await import('../src/league.js');
   const us = 'אנחנו צפון', a = 'הפועל אלפא', b = 'ביתר בטא', c = 'שמשון גמא';

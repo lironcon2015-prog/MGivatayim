@@ -883,6 +883,29 @@ await step('two players swap positions on the pitch, saved at once, with no shee
   await admin.evaluate(() => { for (const m of ['sub', 'pos']) document.querySelector(`[data-pitch-mode="${m}"]`).click(); });
   expect(await admin.locator('#pane-pitch [data-move]').count() > 0, 'back on עמדות right after a swap, the pitch still substitutes');
   expect(await admin.locator('#pane-pitch [data-move]').first().evaluate((el) => getComputedStyle(el).touchAction) === 'manipulation', 'two quick taps on the pitch are a double-tap zoom');
+  // Two in the same position (two centre-backs) trade sides, for everyone.
+  // The test squad has none: one is moved beside another, from elsewhere.
+  const put = (edit) => {
+    const { state, version } = bridge.post({ action: 'getLive', adminCode: ADMIN }).result;
+    const r = bridge.post({ action: 'putLive', adminCode: ADMIN, baseVersion: version, state: edit(state) });
+    expect(r.ok, 'the live state was not written: ' + JSON.stringify(r));
+  };
+  const kept = liveFile().events.map((e) => e.id);
+  const twin = onField(liveFile()).filter((f) => f.pos !== 'GK').slice(0, 2).map((f) => f.pid);
+  const last = shapes().at(-1);
+  put((st) => ({ ...st, events: [...st.events, { ...last, id: 'twin', moves: onField(st).map((f) => ({ pid: f.pid, pos: twin.includes(f.pid) ? 'CB' : f.pos })) }] }));
+  await admin.waitForFunction(([p, q]) => { const [m, n] = [p, q].map((pid) => document.querySelector(`#pane-pitch [data-move="${pid}"]`)); return m && n && m.style.top === n.style.top && m.style.left !== n.style.left; }, twin, { timeout: 8000 });
+  if (await admin.locator('.pl.sel').count()) await admin.locator('.pl.sel').evaluate((el) => el.click());
+  const [t1, t2] = [await spot(twin[0]), await spot(twin[1])];
+  const count = shapes().length;
+  await tap(twin[0]);
+  await tap(twin[1]);
+  for (let k = 0; k < 80 && shapes().length === count; k++) await new Promise((r) => setTimeout(r, 100));
+  expect(await spot(twin[0]) === t2 && await spot(twin[1]) === t1, 'two players in the same position did not trade sides');
+  await parent.waitForFunction(([pid, at]) => { const el = document.querySelector(`#pane-pitch [data-pid="${pid}"]`); return el && `${el.style.left} ${el.style.top}` === at; }, [twin[0], t2], { timeout: 8000 });
+  await admin.locator('.sc-sync.ok').waitFor();
+  put((st) => ({ ...st, events: st.events.filter((e) => kept.includes(e.id)) }));
+  await admin.waitForFunction(([pid, at]) => { const el = document.querySelector(`#pane-pitch [data-pid="${pid}"]`); return el && `${el.style.left} ${el.style.top}` !== at; }, [twin[0], t2], { timeout: 8000 });
   // Back to substitutions, so a later tap on a player still opens a sub.
   await admin.click('[data-pitch-mode="sub"]');
   expect(await admin.locator('#pane-pitch [data-field]').count() > 0, 'a tap on the pitch no longer substitutes');

@@ -1,7 +1,7 @@
 // The live-match model. Run through tests/units.mjs.
 import assert from 'node:assert/strict';
 import * as M from '../src/live/model.js';
-import { subGroups } from '../src/positions.js';
+import { subGroups, layout, swapSlots } from '../src/positions.js';
 import { createBridge } from './mock-bridge.mjs';
 
 const P = (id, number, pos, pos2 = '') => ({ id, name: 'שחקן ' + id, number, pos, pos2 });
@@ -195,6 +195,24 @@ export async function run(test) {
     swap('w2', T0 + 11 * MIN);
     assert.deepEqual([posOf(x.pid), posOf(y.pid)], was, 'the later swap was replayed before the older one');
     assert.equal(M.squadStamp(s, T0 + 20 * MIN).atMs, 17 * MIN, 'the clock alone once it has passed');
+  });
+
+  await test('two centre-backs trade sides: kept through the bridge, a sub, and undone by a second swap', () => {
+    let s = M.reduce({ ...base(), lineup: [{ pid: 'a', pos: 'CB' }, { pid: 'b', pos: 'CB' }, { pid: 'c', pos: 'ST' }] }, { t: 'start', at: T0 });
+    const x = (pid) => layout(M.onField(s)).find((f) => f.pid === pid).x;
+    const swap = (id, p, q, at) => { s = M.cleanLive(JSON.parse(JSON.stringify(M.reduce(s, { t: 'shape', id, formation: '', moves: swapSlots(M.onField(s), p, q), period: 0, atMs: at * MIN })))); };
+    const [left, right] = [x('a'), x('b')];
+    assert.notEqual(left, right);
+    swap('w1', 'a', 'b', 1);
+    assert.deepEqual([x('a'), x('b')], [right, left]);
+    // The one coming on stands where the one going off stood.
+    s = M.reduce(s, { t: 'sub', id: 's1', out: 'a', in: 'd', pos: 'CB', period: 0, atMs: 2 * MIN });
+    assert.deepEqual([x('d'), x('b')], [right, left]);
+    // With another position: he takes that very side, the partner stays.
+    swap('w2', 'd', 'c', 3);
+    assert.deepEqual([x('c'), x('b')], [right, left]);
+    swap('w3', 'b', 'c', 4);
+    assert.deepEqual([x('b'), x('c')], [right, left]);
   });
 
   await test('minutes played follow subs and each period\'s real length', () => {

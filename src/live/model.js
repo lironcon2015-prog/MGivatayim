@@ -164,6 +164,9 @@ const cleanLineup = (list) => (Array.isArray(list) ? list : [])
   .filter((l) => l && l.pid != null)
   .map((l) => ({ pid: str(l.pid), pos: str(l.pos) }));
 
+// `ord`: the place among players sharing a spot (positions.js, swapSlots).
+const cleanMove = (m) => ({ pid: str(m.pid), pos: str(m.pos), ...(Number.isInteger(m.ord) && m.ord >= 0 && m.ord < 12 ? { ord: m.ord } : {}) });
+
 function cleanEvent(e) {
   const out = { id: str(e.id), type: str(e.type), period: num(e.period, 0), atMs: num(e.atMs, 0) };
   if (e.atStart) out.atStart = true;
@@ -179,7 +182,7 @@ function cleanEvent(e) {
     // "4-2-2": digits and dashes only — it is printed into the page.
     out.formation = /^\d(-\d){1,4}$/.test(str(e.formation)) ? str(e.formation) : '';
     out.moves = (Array.isArray(e.moves) ? e.moves : []).slice(0, 30).filter((m) => m && m.pid != null)
-      .map((m) => ({ pid: str(m.pid), pos: str(m.pos) }));
+      .map(cleanMove);
   }
   return out;
 }
@@ -325,7 +328,7 @@ export function reduce(state, op) {
     case 'shape': {
       if (s.events.some((e) => e.id === op.id)) return state;
       if (!['running', 'break'].includes(s.status)) return state;
-      const moves = (op.moves || []).filter((m) => m && m.pid).map((m) => ({ pid: m.pid, pos: m.pos || '' }));
+      const moves = (op.moves || []).filter((m) => m && m.pid).map(cleanMove);
       if (!moves.length) return state;
       const e = { id: op.id, type: 'shape', period: op.period, atMs: op.atMs, formation: op.formation || '', moves };
       if (op.atStart) e.atStart = true;
@@ -393,20 +396,21 @@ export function score(state) {
 export const takes = (field, e) => !!e.in && field.has(e.out) && !field.has(e.in);
 
 export function onField(state) {
-  const field = new Map(state.lineup.map((l) => [l.pid, l.pos]));
+  const field = new Map(state.lineup.map((l) => [l.pid, { pos: l.pos }]));
   const changes = state.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'sub' || e.type === 'shape')
     .sort((a, b) => order(a.e, b.e) || a.i - b.i);
   for (const { e } of changes) {
     if (e.type === 'shape') {
-      for (const m of e.moves || []) if (field.has(m.pid)) field.set(m.pid, m.pos);
+      for (const m of e.moves || []) if (field.has(m.pid)) field.set(m.pid, { pos: m.pos, ord: m.ord });
       continue;
     }
     if (!takes(field, e)) continue;
-    const pos = e.pos || field.get(e.out);
+    // Into the same slot: the same side of a shared spot too.
+    const was = field.get(e.out);
     field.delete(e.out);
-    field.set(e.in, pos);
+    field.set(e.in, e.pos && e.pos !== was.pos ? { pos: e.pos } : was);
   }
-  return [...field].map(([pid, pos]) => ({ pid, pos }));
+  return [...field].map(([pid, s]) => ({ pid, pos: s.pos, ...(s.ord == null ? {} : { ord: s.ord }) }));
 }
 
 // Who was on the field just before an event: the players a sub could have

@@ -114,7 +114,8 @@ export function layout(onField) {
   for (const group of spots.values()) {
     // Filled before empty, then a stable order: a slot filled in the lineup
     // editor does not jump to the other side of its partner.
-    group.sort((a, b) => (!a.pid - !b.pid) || String(a.pid || '').localeCompare(String(b.pid || '')));
+    // `ord` (set by swapSlots) comes first: the side a player was moved to.
+    group.sort((a, b) => (!a.pid - !b.pid) || (a.ord ?? 99) - (b.ord ?? 99) || String(a.pid || '').localeCompare(String(b.pid || '')));
     const n = group.length;
     const gap = Math.min(0.3, 0.72 / Math.max(1, n - 1));
     group.forEach((g, i) => {
@@ -123,6 +124,25 @@ export function layout(onField) {
     });
   }
   return out;
+}
+
+// Two players on the field trade places, exactly: position and, where a spot
+// is shared, the side of it. Two centre-backs hold the same position, so the
+// position alone cannot say who stands on the right. The players sharing
+// either spot get their place in it (`ord`) written down first, so nobody
+// else moves. Returns new rows, [{ pid, pos, ord }].
+export function swapSlots(rows, a, b) {
+  const placed = layout(rows);
+  const A = placed.find((s) => s.pid === a), B = placed.find((s) => s.pid === b);
+  if (!A || !B || a === b) return rows.map((r) => ({ ...r }));
+  const ord = new Map();
+  for (const S of [A, B]) placed.filter((s) => s.bx === S.bx && s.y === S.y).forEach((s, i) => ord.set(s.pid, i));
+  const from = (r) => (r.pid === a ? B : r.pid === b ? A : null);
+  return rows.map((r) => {
+    const s = from(r) || r;
+    const o = ord.get(s.pid) ?? r.ord;
+    return { pid: r.pid, pos: s.pos, ...(o == null ? {} : { ord: o }) };
+  });
 }
 
 /* ── Formations ────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@ import { esc, splitKickoff, shortName, shortDate, byNumber, clock as wallClock }
 import { icon } from '../icons.js';
 import { crestImg, keepImages, keepFocus, oppLogo, roundText, matchRow, sectionHead, COACH_ONLY } from '../components.js';
 import { hydratePosters } from '../posters.js';
-import { posLabel, isKeeper, layout, subGroups, formationsFor, freeSlots, fitFormation, refit, pairWave } from '../positions.js';
+import { posLabel, isKeeper, layout, subGroups, formationsFor, freeSlots, fitFormation, refit, pairWave, swapSlots } from '../positions.js';
 import { openSheet, confirmSheet, toast, buzz } from '../ui/sheet.js';
 import { liveMinutesHtml, hasShortfall, coachFormEvent, coachSheet, matchMinutesHtml } from './minutes.js';
 import { alertKey } from '../minutes.js';
@@ -862,16 +862,14 @@ export function mountLive(view, ctx) {
   function swapOnPitch(a, b) {
     const st = state();
     if (!st || !['running', 'break'].includes(st.status)) return;
-    const moves = M.onField(st).map((x) => ({ pid: x.pid, pos: x.pos }));
-    const A = moves.find((m) => m.pid === a);
-    const B = moves.find((m) => m.pid === b);
+    const field = M.onField(st);
     movePid = null;
-    if (!A || !B || A.pos === B.pos) {
-      toast(A && B ? 'שניהם באותה עמדה' : 'השחקן כבר לא על המגרש');
+    if (![a, b].every((pid) => field.some((f) => f.pid === pid))) {
+      toast('השחקן כבר לא על המגרש');
       render();
       return;
     }
-    [A.pos, B.pos] = [B.pos, A.pos];
+    const moves = swapSlots(field, a, b);
     // The sends that follow (שולח…, then כולם רואים) redraw too. Same screen
     // throughout: only where the two players stand changes.
     quietUntil = performance.now() + 4000;
@@ -1647,11 +1645,15 @@ export function mountLive(view, ctx) {
       const placed = fitFormation(f.slots, entries, st.players);
       return field.map((x) => placed.find((y) => y.pid === x.pid) || { ...x });
     };
+    const stood = layout(field);
     let fid = was;
     let moves = into(fid);
     let selected = null;
     const timing = timingState(st);
-    const changed = () => fid !== was || moves.some((m) => field.find((f) => f.pid === m.pid)?.pos !== m.pos);
+    const changed = () => fid !== was || layout(moves).some((m) => {
+      const f = stood.find((x) => x.pid === m.pid);
+      return f?.pos !== m.pos || f.x !== m.x;
+    });
     const html = () => `
       <div class="seg formation-seg" role="radiogroup" aria-label="מערך">
         ${formationsFor(size).map((f) => `<button type="button" role="radio" data-shape="${f.id}" aria-checked="${f.id === fid}" aria-selected="${f.id === fid}"><span class="num" dir="ltr">${f.id}</span></button>`).join('')}
@@ -1676,8 +1678,7 @@ export function mountLive(view, ctx) {
           if (b.dataset.swap) {
             const pid = b.dataset.swap;
             if (!selected || selected === pid) { selected = selected === pid ? null : pid; paint(); return; }
-            const a = moves.find((m) => m.pid === selected), c = moves.find((m) => m.pid === pid);
-            [a.pos, c.pos] = [c.pos, a.pos];
+            moves = swapSlots(moves, selected, pid);
             selected = null;
             paint();
             return;

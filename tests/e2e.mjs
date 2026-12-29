@@ -870,6 +870,19 @@ await step('two players swap positions on the pitch, saved at once, with no shee
   const pos = Object.fromEntries((ev?.moves || []).map((m) => [m.pid, m.pos]));
   expect(pos[p1] === was[p2] && pos[p2] === was[p1], 'the two did not trade positions: ' + JSON.stringify(ev?.moves));
   expect(await parent.locator('[data-pitch-mode]').count() === 0, 'a parent can swap positions');
+  // The next pair started while this one is still being sent: the send's own
+  // redraws wiped the mark, and the next tap on him unmarked him instead of
+  // swapping. (The owner, mid-match: "it did not work".) This also puts the
+  // two back where they stood.
+  const p3 = Object.keys(was).find((pid) => pid !== p1 && pid !== p2);
+  await admin.evaluate((pids) => { for (const pid of pids) document.querySelector(`#pane-pitch [data-move="${pid}"]`).click(); }, [p1, p2, p3]);
+  for (let k = 0; k < 80 && shapes().length < before + 2; k++) await new Promise((r) => setTimeout(r, 100));
+  await admin.locator('.sc-sync.ok').waitFor();
+  expect(await admin.locator(`#pane-pitch [data-move="${p3}"].sel[aria-pressed="true"]`).count() === 1, 'the mark on the next player was wiped by the send of the swap before');
+  // חילוף and back to עמדות right after a swap: the pitch really switches.
+  await admin.evaluate(() => { for (const m of ['sub', 'pos']) document.querySelector(`[data-pitch-mode="${m}"]`).click(); });
+  expect(await admin.locator('#pane-pitch [data-move]').count() > 0, 'back on עמדות right after a swap, the pitch still substitutes');
+  expect(await admin.locator('#pane-pitch [data-move]').first().evaluate((el) => getComputedStyle(el).touchAction) === 'manipulation', 'two quick taps on the pitch are a double-tap zoom');
   // Back to substitutions, so a later tap on a player still opens a sub.
   await admin.click('[data-pitch-mode="sub"]');
   expect(await admin.locator('#pane-pitch [data-field]').count() > 0, 'a tap on the pitch no longer substitutes');

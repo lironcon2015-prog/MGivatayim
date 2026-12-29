@@ -1495,6 +1495,10 @@ html:has(body.with-dock) { scroll-padding-bottom: calc(var(--nav-space) + var(--
   display: grid; justify-items: center; gap: 4px; color: inherit; font: inherit;
 }
 button.pl, .pl[role="button"] { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* Not a <button>, so it gets none of a button's touch rules: without these two
+   quick taps on two players are a double-tap zoom on iPhone, and a long press
+   selects the name instead of marking the player. */
+.pl[role="button"] { touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* The hint under חילוף / עמדות stays one line, so marking a player does not
    push the pitch down. */
 [data-move-hint] { min-height: 1.35em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

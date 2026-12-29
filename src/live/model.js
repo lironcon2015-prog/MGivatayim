@@ -569,3 +569,15 @@ export function stampNow(state, now) {
   const last = state.format.length - 1;
   return { period: last, atMs: state.format[last] * 60000 };
 }
+
+// A substitution or a change of positions made now. Never before one already
+// recorded in this period: after the clock is corrected back, a change
+// stamped by the clock alone was replayed first and the older one undid it —
+// two players swapped, and nothing moved.
+export function squadStamp(state, now) {
+  const stamp = stampNow(state, now);
+  if (state.status !== 'running') return stamp;
+  const last = state.events.filter((e) => (e.type === 'sub' || e.type === 'shape') && e.period === stamp.period)
+    .reduce((ms, e) => Math.max(ms, e.atMs), 0);
+  return { ...stamp, atMs: Math.max(stamp.atMs, last) };
+}

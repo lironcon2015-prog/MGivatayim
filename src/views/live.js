@@ -334,7 +334,10 @@ export function mountLive(view, ctx) {
   // Replacing it (the swap, then "שולח…", then "כולם רואים") resets the scroll
   // on iPhone. The players are moved on the pitch that is already there.
   let quietUntil = 0;
-  let quietStamp = '';
+  // The screen the nodes in `view` were drawn for. Only a screen identical to
+  // it may be patched: comparing with the state at the swap instead left the
+  // old mode on screen after חילוף → עמדות within the quiet window.
+  let drawnStamp = '';
   // A redraw that replaces the screen under a tap (switching חילוף / עמדות).
   // The scroll is taken before the tap can move it, and put back after.
   let holdScroll = null;
@@ -871,9 +874,8 @@ export function mountLive(view, ctx) {
     [A.pos, B.pos] = [B.pos, A.pos];
     // The sends that follow (שולח…, then כולם רואים) redraw too. Same screen
     // throughout: only where the two players stand changes.
-    quietStamp = screenStamp(st);
     quietUntil = performance.now() + 4000;
-    act({ t: 'shape', id: uid(), formation: '', moves, ...M.stampNow(st, now()) },
+    act({ t: 'shape', id: uid(), formation: '', moves, ...M.squadStamp(st, now()) },
       `${esc(shortName(who(st, a).name))} ו${esc(shortName(who(st, b).name))} החליפו עמדות`);
   }
 
@@ -884,7 +886,7 @@ export function mountLive(view, ctx) {
     const ids = (rows, key) => rows.map((r) => r[key]).sort().join(',');
     return [
       st.status, st.period, st.clock.running ? 1 : 0, sc.us, sc.them, M.formationNow(st),
-      tab, pane, pitchMode, S.hidden ? 1 : 0, S.netDown ? 1 : 0,
+      tab, pitchMode, control() ? 1 : 0, fullCtl() ? 1 : 0, S.hidden ? 1 : 0, S.netDown ? 1 : 0,
       ids(M.onField(st), 'pid'), ids(subBench(st), 'id'),
       ids(st.events.filter((e) => e.type !== 'shape'), 'id'),
     ].join('|');
@@ -911,7 +913,7 @@ export function mountLive(view, ctx) {
   // Move the players already on the pitch. False means the screen itself
   // changed (a goal, a sub, the whistle) and has to be drawn in full.
   function settlePitch(st) {
-    if (!quietStamp || screenStamp(st) !== quietStamp || performance.now() > quietUntil) return false;
+    if (!drawnStamp || screenStamp(st) !== drawnStamp || performance.now() > quietUntil) return false;
     const pitch = view.querySelector('#pane-pitch .pitch');
     if (!pitch) return false;
     const placed = layout(M.onField(st));
@@ -921,8 +923,11 @@ export function mountLive(view, ctx) {
       n.style.left = `${(s.x * 100).toFixed(1)}%`;
       n.style.top = `${(s.y * 100).toFixed(1)}%`;
       n.classList.toggle('gk', isKeeper(s.pos));
-      n.classList.remove('sel');
-      if (n.hasAttribute('aria-pressed')) n.setAttribute('aria-pressed', 'false');
+      // The next pair may already be started while this one is being sent:
+      // its mark stays. Wiped, the next tap on him unmarked him instead.
+      const on = s.pid === movePid;
+      n.classList.toggle('sel', on);
+      if (n.hasAttribute('aria-pressed')) n.setAttribute('aria-pressed', String(on));
       const p = who(st, s.pid);
       const label = `${p.name}, ${posLabel(s.pos)}`;
       if (n.hasAttribute('data-move')) n.setAttribute('aria-label', `${label} — החלפת עמדה`);
@@ -963,6 +968,7 @@ export function mountLive(view, ctx) {
     // A position swap, and the "sending" redraws after it: the pitch stays
     // the same nodes. Replacing them is what jumped the page.
     if (quietUntil && settlePitch(st)) { tick(); return; }
+    drawnStamp = '';
 
     const ctl = control();
     const field = M.onField(st);
@@ -1043,6 +1049,7 @@ export function mountLive(view, ctx) {
       ${st.status === 'ended' ? endedPanel(st) : ''}
       ${!S.canControl && st.status !== 'ended' ? claimLink() : ''}
       ${ctl ? dock(st) : ''}${miniBoard(st)}`;
+    if (!setup) drawnStamp = screenStamp(st);
     restoreImages();
     restoreFocus();
     fitDock();
@@ -1599,7 +1606,7 @@ export function mountLive(view, ctx) {
   // is only being entered a few minutes in. During a break it is always the
   // start of the next period.
   function timingState(st) {
-    const nowStamp = M.stampNow(st, now());
+    const nowStamp = M.squadStamp(st, now());
     const options = [];
     if (st.status === 'running') {
       options.push({ key: 'now', label: `עכשיו · ${M.minuteLabel(st.format, nowStamp.period, nowStamp.atMs)}`, stamp: nowStamp });

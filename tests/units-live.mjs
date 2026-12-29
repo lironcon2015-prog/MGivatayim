@@ -183,6 +183,20 @@ export async function run(test) {
     assert.ok(M.onField(s).some((f) => f.pid === 'd'));
   });
 
+  await test('a swap made after the clock was corrected back still moves the players', () => {
+    let s = M.reduce(base(), { t: 'start', at: T0 });
+    const posOf = (pid) => M.onField(s).find((f) => f.pid === pid).pos;
+    const [x, y] = M.onField(s), was = [x.pos, y.pos];
+    const swap = (id, at) => { const [p, q] = [posOf(x.pid), posOf(y.pid)];
+      s = M.reduce(s, { t: 'shape', id, formation: '', moves: [{ pid: x.pid, pos: q }, { pid: y.pid, pos: p }], ...M.squadStamp(s, at) }); };
+    swap('w1', T0 + 10 * MIN);
+    assert.deepEqual([posOf(x.pid), posOf(y.pid)], [was[1], was[0]]);
+    s = M.reduce(s, { t: 'adjust', ms: -3 * MIN, at: T0 + 10 * MIN });
+    swap('w2', T0 + 11 * MIN);
+    assert.deepEqual([posOf(x.pid), posOf(y.pid)], was, 'the later swap was replayed before the older one');
+    assert.equal(M.squadStamp(s, T0 + 20 * MIN).atMs, 17 * MIN, 'the clock alone once it has passed');
+  });
+
   await test('minutes played follow subs and each period\'s real length', () => {
     let s = M.reduce(base(), { t: 'start', at: T0 });
     s = M.reduce(s, { t: 'sub', id: 's1', out: 'a', in: 'd', period: 0, atMs: 10 * MIN });
